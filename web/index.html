@@ -1,0 +1,74 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="color-scheme" content="light dark">
+<title>Receptionist test call</title>
+<link rel="stylesheet" href="/style.css">
+<script src="/app.js" defer></script>
+</head>
+<body>
+<main class="page">
+  <header class="top">
+    <h1>Receptionist test call</h1>
+    <p class="status" id="status" role="status" data-tone="idle">Press Start call. The browser then asks to use the microphone.</p>
+  </header>
+
+  <section class="stage" aria-labelledby="stage-title">
+    <h2 id="stage-title" class="visually-hidden">Voice levels</h2>
+    <div class="orb-box" aria-hidden="true">
+      <div class="ring" id="ring"></div>
+      <div class="orb" id="orb"></div>
+    </div>
+    <div class="levels">
+      <div class="level">
+        <span class="level-name">Your microphone</span>
+        <span class="bar"><span class="fill fill-mic" id="mic-bar"></span></span>
+      </div>
+      <div class="level">
+        <span class="level-name">Receptionist</span>
+        <span class="bar"><span class="fill fill-reply" id="reply-bar"></span></span>
+      </div>
+    </div>
+    <p class="muted-note" id="muted-note" hidden>Reply audio muted while you speak over the receptionist.</p>
+    <div class="controls">
+      <button type="button" class="button primary" id="start">Start call</button>
+      <button type="button" class="button" id="end" disabled>End call</button>
+    </div>
+  </section>
+
+  <section class="panel hearing-panel" aria-labelledby="hearing-title">
+    <div class="hearing-head">
+      <h2 id="hearing-title">What the receptionist hears</h2>
+      <span class="speaking" id="speaking" data-on="false">Not speaking</span>
+    </div>
+    <p class="empty" id="hearing-empty">While you speak, the words that GPT-Live recognizes appear here.</p>
+    <p class="phrase" id="phrase" aria-live="polite" hidden></p>
+    <div class="fragments" id="fragments" hidden></div>
+    <p class="note" id="fragments-note" hidden>Each box is one text fragment from OpenAI. The number is the time of the fragment, in seconds from the start of the call.</p>
+  </section>
+
+  <section class="panel transcript-panel" aria-labelledby="transcript-title">
+    <h2 id="transcript-title">Transcript</h2>
+    <div class="transcript" id="transcript" aria-live="polite">
+      <p class="empty" id="transcript-empty">The transcript of the call appears here.</p>
+    </div>
+  </section>
+
+  <section class="panel delays-panel" aria-labelledby="delays-title">
+    <h2 id="delays-title">Turn delays</h2>
+    <p class="empty" id="delays-empty">No delays yet. The server sends the reply delay and the tool delay after each turn.</p>
+    <div class="table-box" id="delays-box" hidden>
+      <table>
+        <thead>
+          <tr><th scope="col">Turn</th><th scope="col">Reply delay</th><th scope="col">Tool delay</th></tr>
+        </thead>
+        <tbody id="delays"></tbody>
+      </table>
+    </div>
+  </section>
+</main>
+<audio id="reply-audio" autoplay></audio>
+</body>
+</html>

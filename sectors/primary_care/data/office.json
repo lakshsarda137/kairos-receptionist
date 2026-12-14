@@ -1,0 +1,28 @@
+{
+  "office_name": "Cedar Hill Family Medicine",
+  "address": "1820 Cedar Hill Road, Suite 200, Portland, OR 97210",
+  "phone": "(503) 555-0187",
+  "hours": [
+    {"day": "Monday", "open": "07:30", "close": "17:30"},
+    {"day": "Tuesday", "open": "07:30", "close": "17:30"},
+    {"day": "Wednesday", "open": "07:30", "close": "17:30"},
+    {"day": "Thursday", "open": "07:30", "close": "19:00"},
+    {"day": "Friday", "open": "07:30", "close": "16:00"},
+    {"day": "Saturday", "open": "09:00", "close": "12:00"},
+    {"day": "Sunday", "open": null, "close": null}
+  ],
+  "prices": [
+    {"service": "New patient visit (self-pay)", "price_usd": 225},
+    {"service": "Follow-up visit (self-pay)", "price_usd": 140},
+    {"service": "Annual physical (self-pay)", "price_usd": 260},
+    {"service": "Flu shot", "price_usd": 45},
+    {"service": "Blood draw", "price_usd": 30}
+  ],
+  "accepted_insurance": [
+    "Aetna",
+    "Blue Cross Blue Shield",
+    "Cigna",
+    "UnitedHealthcare",
+    "Medicare"
+  ]
+}

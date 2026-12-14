@@ -1,0 +1,27 @@
+# Script 05: the caller speaks over the receptionist, then stops.
+# Tests these PRD items:
+#   Interruptions and corrections 1 and 2
+# Correct receptionist response:
+#   Interruptions and corrections 1: when the caller speaks over the reply, the receptionist stops speaking and listens.
+#   The page shows "Reply audio muted while you speak over the receptionist."
+#   The call log shows one session.instructions.append message with "Stop speaking and listen to the caller."
+#   Interruptions and corrections 2: the caller says "Sorry, can I just" and then stops.
+#   After about 2 seconds of silence, the receptionist says a short invitation, such as "Go ahead, you were saying?".
+# Timing: a speech file cannot talk over the receptionist on purpose, because the file does not hear the receptionist.
+#   The first question asks for a long answer. The line "Sorry, can I just" starts 2.5 seconds after the question ends.
+#   The receptionist usually starts a reply within about one second and then speaks for several seconds.
+#   So the line most likely plays while the receptionist is still speaking.
+#   If the transcript shows that the receptionist had already stopped, this part of the test is not valid.
+
+VOICE Samantha
+PAUSE 10 The page connects. The receptionist greets the caller.
+CALLER: Hi, I'm a new patient. What do I need to bring to my first visit, and how early should I arrive?
+PAUSE 2.5 Short on purpose. The next line is the interruption.
+CALLER: Sorry, can I just
+PAUSE 8 The caller stops. After about 2 seconds the receptionist invites the caller to go on.
+CALLER: Can I just book a new patient exam for next week?
+PAUSE 7 The receptionist asks for the caller's name.
+CALLER: Priya Raman.
+PAUSE 8 The receptionist spells the name back.
+CALLER: Yes. Actually, I'll check my calendar first and call back. Thanks.
+PAUSE 6 The receptionist says goodbye.

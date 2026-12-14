@@ -1,0 +1,15 @@
+# Script 11: the caller goes silent.
+# Tests these PRD items:
+#   Unclear speech 3
+# Correct receptionist response:
+#   The caller asks a question and then says nothing for 60 seconds.
+#   The receptionist checks twice that the caller is still on the line, for example "Are you still there?".
+#   The receptionist then ends the call politely.
+#   If the receptionist ends the call, the runner sees "Call ended" on the page and stops waiting.
+# Timing: the first pause covers the connection and the greeting.
+#   The silence is billed as session time.
+
+VOICE Samantha
+PAUSE 10 The page connects. The receptionist greets the caller.
+CALLER: Hi, I have a question about my appointment.
+PAUSE 60 The caller says nothing. The receptionist checks twice and then ends the call.

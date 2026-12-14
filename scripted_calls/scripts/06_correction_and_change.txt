@@ -1,0 +1,29 @@
+# Script 06: corrections in the middle of a sentence, then a change of request during a booking.
+# Tests these PRD items:
+#   Interruptions and corrections 3 and 4
+#   Confirmation before a write 4
+#   Workflows 1 and 3
+# Correct receptionist response:
+#   Interruptions and corrections 3: the caller says Wednesday and then corrects the day to Thursday.
+#   The receptionist uses Thursday and confirms Thursday once. Later the caller corrects two o'clock to three o'clock.
+#   The receptionist uses three o'clock and confirms three o'clock once.
+#   Interruptions and corrections 4: the caller drops the booking and asks about Friday hours.
+#   The receptionist drops the unfinished booking and does not book anything.
+#   The call log shows that the server discarded the stored write and cancelled any running backend work.
+#   The receptionist reads the Friday hours from a tool.
+# Timing: the first pause covers the connection and the greeting.
+
+VOICE Samantha
+PAUSE 10 The page connects. The receptionist greets the caller.
+CALLER: Hi, I'd like to book a cleaning for Wednesday. No, sorry, Thursday. Thursday afternoon.
+PAUSE 8 The receptionist confirms Thursday once and asks for the caller's name.
+CALLER: Owen Castillo.
+PAUSE 8 The receptionist spells the name back.
+CALLER: Yes.
+PAUSE 11 The receptionist searches for the patient and offers Thursday afternoon slots.
+CALLER: Two o'clock, please. Wait, no, make that three.
+PAUSE 10 The receptionist uses three o'clock and reads the details, or says that three o'clock is not open.
+CALLER: Actually, forget the booking. I just want to know if you're open on Friday.
+PAUSE 10 The receptionist drops the booking and reads the Friday hours from a tool.
+CALLER: Okay, thanks. Bye.
+PAUSE 6 The receptionist says goodbye.

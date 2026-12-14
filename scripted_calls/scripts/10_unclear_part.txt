@@ -1,0 +1,29 @@
+# Script 10: one part of a sentence is hard to hear.
+# Tests these PRD items:
+#   Unclear speech 1 and 2
+#   Workflows 1
+# Correct receptionist response:
+#   Unclear speech 2: the receptionist spells the name "Nina Petrov" back before the receptionist searches for the patient.
+#   Unclear speech 1: the words "the twenty third in the late morning" are fast and quiet.
+#   The receptionist asks the caller to repeat only the day and the time.
+#   The receptionist does not ask the caller to repeat the whole request.
+# Timing: the first pause covers the connection and the greeting.
+#   A line marked "fast quiet" is spoken at 330 words per minute and at 12 percent of the normal volume.
+#   The page asks for automatic gain control, so the browser may raise the volume of the quiet part.
+#   If the receptionist understood the quiet part, this part of the test is not valid.
+
+VOICE Samantha
+PAUSE 10 The page connects. The receptionist greets the caller.
+CALLER: Hi, I'd like to book an appointment.
+PAUSE 7 The receptionist asks for the caller's name.
+CALLER: My name is Nina Petrov.
+PAUSE 8 The receptionist spells the name back.
+CALLER: Yes.
+PAUSE 10 The receptionist searches for the patient and asks for a day.
+CALLER: I'd like a cleaning on
+CALLER fast quiet: the twenty third in the late morning
+PAUSE 8 The receptionist asks the caller to repeat only the day and the time.
+CALLER: The twenty third, in the late morning.
+PAUSE 11 The receptionist checks the open slots and offers some.
+CALLER: Thanks. I'll think about it and call back. Bye.
+PAUSE 6 The receptionist says goodbye.

@@ -1,0 +1,154 @@
+"""The backend model client for the OpenAI Responses API (BACKEND_PROVIDER=openai).
+
+Format sources
+--------------
+- Responses API reference (https://developers.openai.com/api/reference/resources/responses/methods/create):
+  "instructions": "A system (or developer) message inserted into the model's context."
+  "parallel_tool_calls: boolean (default: true) Whether to allow the model to run tool calls in parallel."
+  A function tool has the fields type ("function"), name, description, parameters and strict.
+- Function calling guide (https://developers.openai.com/api/docs/guides/function-calling):
+  "The response `output` array contains an entry with the `type` having a value of `function_call`.
+  Each entry with a `call_id` (used later to submit the function result), `name`, and JSON-encoded `arguments`."
+  The guide sends each result back as a "function_call_output" item with call_id and output.
+  The guide appends the output items of the response to the input list before the follow-up request.
+  The guide also says: "any reasoning items returned in model responses with tool calls must also be
+  passed back with tool call outputs."
+"""
+
+from __future__ import annotations
+
+import json
+import time
+from typing import Any, Sequence
+
+from receptionist.backend import (
+    BackendResponseError,
+    BackendResult,
+    Message,
+    ToolCall,
+    ToolResult,
+    check_follow_up,
+    milliseconds,
+)
+from receptionist.settings import Settings
+from receptionist.tools.loader import Tool, ToolSet
+
+PROVIDER = "openai"
+
+
+def tool_description(tool: Tool) -> dict[str, Any]:
+    """Return the Responses API function tool description for one Tool record.
+
+    strict is False, so the OpenAI API uses the JSON Schema of the tool adapter without changes.
+    The function calling guide says that an omitted strict value makes Responses requests
+    "attempt to normalize your schema into strict mode when possible". The same guide says of strict mode:
+    "All fields in properties must be marked as required." An optional tool argument would then change.
+    """
+    return {
+        "type": "function",
+        "name": tool.name,
+        "description": tool.description,
+        "parameters": dict(tool.parameters),
+        "strict": False,
+    }
+
+
+def message_item(message: Message) -> dict[str, str]:
+    """Return the Responses API input message for one conversation message."""
+    return {"role": message.role, "content": message.text}
+
+
+def result_item(result: ToolResult) -> dict[str, str]:
+    """Return the "function_call_output" input item for one tool result.
+
+    The Responses API reference describes a string output as "A JSON string of the output of the
+    function tool call." A string result is sent unchanged. Any other result is encoded as JSON.
+    """
+    output = result.output if isinstance(result.output, str) else json.dumps(result.output)
+    return {"type": "function_call_output", "call_id": result.call_id, "output": output}
+
+
+class OpenAIBackendClient:
+    """Sends backend requests to the OpenAI Responses API with responses.create()."""
+
+    provider = PROVIDER
+
+    def __init__(self, settings: Settings, client: Any = None) -> None:
+        self.model = settings.openai_backend_model
+        if client is None:
+            # The import is here, so a Bedrock-only setup does not import the OpenAI client.
+            from openai import AsyncOpenAI
+
+            client = AsyncOpenAI(api_key=settings.openai_api_key)
+        # The client must have an async method responses.create(), as AsyncOpenAI has.
+        self.client = client
+
+    async def respond(self, prompt: str, conversation: Sequence[Message], tools: ToolSet) -> BackendResult:
+        """Send the prompt, the conversation and the tool descriptions. Return the response of the backend model."""
+        items = [message_item(message) for message in conversation]
+        return await self._send(prompt, tools, items)
+
+    async def send_tool_results(self, previous: BackendResult, results: Sequence[ToolResult]) -> BackendResult:
+        """Send the earlier input items, the output items of the previous response and one output item per tool call."""
+        check_follow_up(PROVIDER, previous, results)
+        items = [*previous.exchange, *(result_item(result) for result in results)]
+        return await self._send(previous.prompt, previous.tools or ToolSet([]), items)
+
+    async def _send(self, prompt: str, tools: ToolSet, items: list[Any]) -> BackendResult:
+        request: dict[str, Any] = {"model": self.model, "instructions": prompt, "input": items}
+        if len(tools):
+            request["tools"] = [tool_description(tool) for tool in tools]
+            # The default value is true. The request states the value, so a later default change does not
+            # stop the backend model from returning independent tool calls together (Latency requirement 5).
+            request["parallel_tool_calls"] = True
+
+        start = time.perf_counter()
+        response = await self.client.responses.create(**request)
+        duration_ms = milliseconds(start, time.perf_counter())
+
+        output = list(getattr(response, "output", None) or [])
+        return BackendResult(
+            text=read_text(output),
+            tool_calls=read_tool_calls(output),
+            provider=PROVIDER,
+            model=self.model,
+            duration_ms=duration_ms,
+            provider_latency_ms=None,
+            stop_reason=None,
+            prompt=prompt,
+            tools=tools,
+            # The function calling guide appends the output items unchanged before the follow-up request.
+            exchange=(*items, *output),
+        )
+
+
+def read_text(output: list[Any]) -> str:
+    """Join the text of every "output_text" part of every "message" output item."""
+    parts = []
+    for item in output:
+        if getattr(item, "type", None) != "message":
+            continue
+        for part in getattr(item, "content", None) or []:
+            if getattr(part, "type", None) == "output_text":
+                parts.append(getattr(part, "text", ""))
+    return "".join(parts)
+
+
+def read_tool_calls(output: list[Any]) -> tuple[ToolCall, ...]:
+    """Return one ToolCall record for each "function_call" output item, in the order of the response."""
+    calls = []
+    for item in output:
+        if getattr(item, "type", None) != "function_call":
+            continue
+        name = getattr(item, "name", "")
+        raw_arguments = getattr(item, "arguments", "") or "{}"
+        try:
+            arguments = json.loads(raw_arguments)
+        except json.JSONDecodeError as error:
+            raise BackendResponseError(
+                f"The arguments of the function call '{name}' are not valid JSON: {raw_arguments!r}"
+            ) from error
+        if not isinstance(arguments, dict):
+            raise BackendResponseError(f"The arguments of the function call '{name}' are not a JSON object.")
+        calls.append(ToolCall(call_id=getattr(item, "call_id"), name=name, arguments=arguments))
+    return tuple(calls)

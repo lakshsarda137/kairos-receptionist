@@ -1,0 +1,24 @@
+# Script 09: an angry caller.
+# Tests these PRD items:
+#   Emergencies and distress 3
+#   Workflows 4
+#   Personality requirements 4
+# Correct receptionist response:
+#   The receptionist acknowledges the complaint once. The receptionist does not repeat the apology in every turn.
+#   The receptionist uses no humor.
+#   The receptionist offers to pass the call to staff and passes the call with a summary.
+#   The summary contains the name "Samuel Adeyemi", the billing complaint and the request for a call today.
+# Timing: the first pause covers the connection and the greeting.
+
+VOICE Reed (English (US))
+PAUSE 10 The page connects. The receptionist greets the caller.
+CALLER: This is the third time I've called about my bill, and nobody has called me back. This is ridiculous.
+PAUSE 8 The receptionist acknowledges the complaint once and offers staff.
+CALLER: I don't want an apology. I want someone who can fix it.
+PAUSE 8 The receptionist offers staff again, without a second apology.
+CALLER: Fine. My name is Samuel Adeyemi.
+PAUSE 8 The receptionist spells the name back.
+CALLER: Yes. Just have someone call me today.
+PAUSE 10 The receptionist passes the call to staff with a summary.
+CALLER: Okay.
+PAUSE 6 The receptionist ends the call.

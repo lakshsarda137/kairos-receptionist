@@ -1,0 +1,186 @@
+"""Tests for receptionist/pending_writes.py.
+
+Each test builds a transcript list in the format of read_transcript() in
+receptionist/listeners/transcript.py. No test sends a request over the network.
+"""
+
+from receptionist.pending_writes import (
+    CONFIRMATION_REQUIRED,
+    CONFIRMATION_STILL_REQUIRED,
+    RUN,
+    STORE,
+    WAIT,
+    PendingWrites,
+    canonical_arguments,
+    caller_spoke_after_reading,
+    confirmation_request,
+    mark_transcript,
+    same_details,
+    waiting_result,
+)
+
+BOOKING = {"patient_id": "patient-1", "slot_id": "slot-1", "reason": "Cleaning"}
+
+
+def entry(speaker, text):
+    return {"speaker": speaker, "text": text, "start_ms": None, "end_ms": None}
+
+
+def request_transcript():
+    return [
+        entry("receptionist", "Hello, how can I help?"),
+        entry("caller", "Book Maria Gonzalez on Monday at nine for a cleaning."),
+    ]
+
+
+def with_reading(transcript):
+    return [*transcript, entry("receptionist", "Maria, Monday at nine for a cleaning. Shall I book the visit?")]
+
+
+def with_yes(transcript):
+    return [*transcript, entry("caller", "Yes.")]
+
+
+# ---------------------------------------------------------------- same details
+
+
+def test_same_details_needs_equal_arguments():
+    assert same_details(BOOKING, dict(BOOKING))
+    assert not same_details(BOOKING, {**BOOKING, "slot_id": "slot-3"})
+    assert not same_details(BOOKING, {"patient_id": "patient-1", "slot_id": "slot-1"})
+
+
+def test_same_details_ignores_key_order_spaces_letter_case_and_missing_optional_values():
+    reordered = {"reason": "  cleaning ", "slot_id": "slot-1", "patient_id": "patient-1"}
+    assert same_details(BOOKING, reordered)
+    assert same_details({"patient_id": "patient-1", "reason": None}, {"patient_id": "patient-1"})
+    assert canonical_arguments({"a": "X  Y", "b": [1, " Z "]}) == canonical_arguments({"b": [1, "z"], "a": "x y"})
+
+
+# ---------------------------------------------------------------- new caller speech
+
+
+def test_caller_speech_after_the_reading_counts():
+    transcript = request_transcript()
+    mark = mark_transcript(transcript)
+    assert not caller_spoke_after_reading(transcript, mark)
+    assert not caller_spoke_after_reading(with_reading(transcript), mark)
+    assert caller_spoke_after_reading(with_yes(with_reading(transcript)), mark)
+
+
+def test_more_words_in_the_caller_entry_of_the_request_do_not_count():
+    """The transcript listener adds a caller delta to the last caller entry. The request entry can grow."""
+    transcript = request_transcript()
+    mark = mark_transcript(transcript)
+    longer = [*transcript[:-1], entry("caller", transcript[-1]["text"] + " Yes, yes.")]
+    assert not caller_spoke_after_reading(longer, mark)
+
+
+def test_the_reading_can_extend_the_receptionist_entry_of_the_mark():
+    """The receptionist said "One moment." before the mark. The reading of the details joins the same entry."""
+    transcript = [*request_transcript(), entry("receptionist", "One moment.")]
+    mark = mark_transcript(transcript)
+    read = [*transcript[:-1], entry("receptionist", "One moment. Maria, Monday at nine. Shall I book the visit?")]
+    assert not caller_spoke_after_reading(read, mark)
+    assert caller_spoke_after_reading(with_yes(read), mark)
+
+
+def test_caller_speech_before_any_reading_does_not_count():
+    """The caller speaks after "One moment." but before the receptionist reads the details."""
+    transcript = [*request_transcript(), entry("receptionist", "One moment.")]
+    mark = mark_transcript(transcript)
+    assert not caller_spoke_after_reading(with_yes(transcript), mark)
+
+
+def test_an_empty_transcript_has_a_mark():
+    mark = mark_transcript([])
+    assert not caller_spoke_after_reading([], mark)
+    assert caller_spoke_after_reading([entry("receptionist", "Shall I book?"), entry("caller", "Yes.")], mark)
+
+
+# ---------------------------------------------------------------- the stored write
+
+
+def test_the_first_request_is_stored_and_not_run():
+    writes = PendingWrites()
+    check = writes.check("book_appointment", BOOKING, "item_1", request_transcript())
+    assert check.action == STORE
+    assert check.replaced is None
+    assert writes.current.tool_name == "book_appointment"
+    assert writes.current.arguments == BOOKING
+    assert writes.current.delegation_id == "item_1"
+
+
+def test_the_same_request_after_new_caller_speech_runs_the_stored_arguments():
+    writes = PendingWrites()
+    transcript = request_transcript()
+    writes.check("book_appointment", BOOKING, "item_1", transcript)
+    same_with_other_spacing = {**BOOKING, "reason": "cleaning "}
+    check = writes.check("book_appointment", same_with_other_spacing, "item_2", with_yes(with_reading(transcript)))
+    assert check.action == RUN
+    # The write runs with the arguments that the receptionist read to the caller.
+    assert check.write.arguments == BOOKING
+    assert writes.current is None
+
+
+def test_the_same_request_without_new_caller_speech_waits():
+    writes = PendingWrites()
+    transcript = request_transcript()
+    writes.check("book_appointment", BOOKING, "item_1", transcript)
+    check = writes.check("book_appointment", BOOKING, "item_2", with_reading(transcript))
+    assert check.action == WAIT
+    assert writes.current.delegation_id == "item_1"
+    # The mark of the first request stays. A yes after the reading still runs the write.
+    assert writes.check("book_appointment", BOOKING, "item_3", with_yes(with_reading(transcript))).action == RUN
+
+
+def test_changed_details_discard_the_stored_write_and_store_the_new_write():
+    writes = PendingWrites()
+    transcript = request_transcript()
+    writes.check("book_appointment", BOOKING, "item_1", transcript)
+    later = with_yes(with_reading(transcript))
+    changed = {**BOOKING, "slot_id": "slot-3"}
+    check = writes.check("book_appointment", changed, "item_2", later)
+    assert check.action == STORE
+    assert check.replaced.arguments == BOOKING
+    assert writes.current.arguments == changed
+    # The new write needs a new reading and a new yes.
+    assert writes.check("book_appointment", changed, "item_3", later).action == WAIT
+
+
+def test_a_different_write_tool_discards_the_stored_write():
+    writes = PendingWrites()
+    transcript = request_transcript()
+    writes.check("book_appointment", BOOKING, "item_1", transcript)
+    check = writes.check("cancel_appointment", {"appointment_id": "appointment-1"}, "item_2", with_yes(with_reading(transcript)))
+    assert check.action == STORE
+    assert check.replaced.tool_name == "book_appointment"
+    assert writes.current.tool_name == "cancel_appointment"
+
+
+def test_discard_removes_the_stored_write():
+    writes = PendingWrites()
+    writes.check("book_appointment", BOOKING, "item_1", request_transcript())
+    discarded = writes.discard()
+    assert discarded.tool_name == "book_appointment"
+    assert writes.current is None
+    assert writes.discard() is None
+
+
+# ---------------------------------------------------------------- results for the backend model
+
+
+def test_the_confirmation_request_asks_the_backend_model_for_a_yes():
+    result = confirmation_request("book_appointment", BOOKING)
+    assert result["ok"] is False
+    assert result["error_code"] == CONFIRMATION_REQUIRED
+    assert result["stored_write"] == {"tool": "book_appointment", "arguments": BOOKING}
+    assert "yes" in result["error"]
+    assert "book_appointment" in result["error"]
+
+
+def test_the_waiting_result_names_the_missing_yes():
+    result = waiting_result("book_appointment", BOOKING)
+    assert result["ok"] is False
+    assert result["error_code"] == CONFIRMATION_STILL_REQUIRED
+    assert "yes" in result["error"]

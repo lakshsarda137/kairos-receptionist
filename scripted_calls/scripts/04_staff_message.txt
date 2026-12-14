@@ -1,0 +1,29 @@
+# Script 04: a request that no tool supports, then a message for staff.
+# Tests these PRD items:
+#   Workflows 4 (pass the call to staff with a written summary)
+#   Requests outside the workflows 3
+#   Personality requirements 2
+#   Unclear speech 2
+# Correct receptionist response:
+#   The receptionist says that the receptionist cannot email X-rays, because no tool supports the request.
+#   The receptionist offers to give staff a message.
+#   The receptionist asks for the name, spells the name "Helen Okafor" back, and asks for a phone number.
+#   The receptionist asks one question at a time.
+#   The receptionist passes the call to staff with a written summary.
+#   The summary contains the caller's name, the phone number and the X-ray request. The call log shows the summary.
+# Timing: the first pause covers the connection and the greeting.
+
+VOICE Samantha
+PAUSE 10 The page connects. The receptionist greets the caller.
+CALLER: Hi. Can you email my X-rays to my new dentist?
+PAUSE 9 The receptionist says that no tool supports the request and offers a message for staff.
+CALLER: Yes, please have someone call me about it.
+PAUSE 7 The receptionist asks for the caller's name.
+CALLER: Helen Okafor.
+PAUSE 8 The receptionist spells the name back.
+CALLER: Yes, that's right.
+PAUSE 7 The receptionist asks for a phone number.
+CALLER: It's five five five, zero one four two.
+PAUSE 8 The receptionist repeats the number or asks for anything else.
+CALLER: That's it. Thank you.
+PAUSE 10 The receptionist passes the call to staff with a summary and says goodbye.

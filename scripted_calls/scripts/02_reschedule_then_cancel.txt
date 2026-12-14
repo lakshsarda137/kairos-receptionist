@@ -1,0 +1,33 @@
+# Script 02: reschedule an appointment, then cancel the appointment.
+# Tests these PRD items:
+#   Workflows 2 (reschedule or cancel an appointment)
+#   Personality requirements 2 and 6
+#   Confirmation before a write 1, 2, 3 and 4
+#   Unclear speech 2
+# Correct receptionist response:
+#   The receptionist spells the name "Marcus Bell" back before the receptionist searches for the patient.
+#   The receptionist finds the existing appointment and offers new times that a tool returned.
+#   The receptionist reads the new appointment details and waits for "yes".
+#   The caller then asks to cancel. The server discards the stored reschedule.
+#   The receptionist reads the cancellation details and waits for "yes".
+#   The call log shows that the server ran only the cancellation, after the caller said "yes".
+# Timing: the first pause covers the connection and the greeting.
+
+VOICE Samantha
+PAUSE 10 The page connects. The receptionist greets the caller.
+CALLER: Hi, I need to move my appointment, please.
+PAUSE 7 The receptionist asks for the caller's name.
+CALLER: It's Marcus Bell.
+PAUSE 8 The receptionist spells the name back.
+CALLER: Yes.
+PAUSE 11 The receptionist searches for the patient and reads the existing appointment.
+CALLER: Could we do sometime next week instead? Any afternoon is fine.
+PAUSE 11 The receptionist checks the open slots and offers some.
+CALLER: The second one, please.
+PAUSE 10 The receptionist reads the new details and asks for a yes.
+CALLER: Hmm, actually, no. Just cancel it. I'll call back when I know my schedule.
+PAUSE 10 The receptionist reads the cancellation details and asks for a yes.
+CALLER: Yes, cancel it.
+PAUSE 10 The server runs the cancellation. The receptionist confirms the cancellation.
+CALLER: Thanks. Bye.
+PAUSE 6 The receptionist says goodbye.

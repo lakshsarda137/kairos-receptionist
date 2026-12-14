@@ -1,0 +1,629 @@
+"""Tests for the backend model client in receptionist/backend.
+
+No test sends a network request. Each test gives the backend model client a fake client object.
+The fake OpenAI client has a responses.create method. The fake Bedrock client has a converse method.
+Each fake client returns a response with the shape that the provider documentation gives.
+"""
+
+import asyncio
+import json
+import time
+from types import SimpleNamespace
+
+import pytest
+
+from receptionist.backend import (
+    BackendResponseError,
+    BackendResult,
+    Message,
+    ToolCall,
+    ToolResult,
+    create_backend_client,
+)
+from receptionist.backend.bedrock_client import BedrockBackendClient
+from receptionist.backend.openai_client import OpenAIBackendClient
+from receptionist.settings import Settings
+from receptionist.tools.loader import READ, WRITE, Tool, ToolSet
+
+PROMPT = "You book dental appointments. Call the tools to answer."
+
+CONVERSATION = [
+    Message(role="user", text="Hi, what time do you open on Monday?"),
+    Message(role="assistant", text="Let me check that for you."),
+    Message(role="user", text="Also, is there a free slot on Monday morning?"),
+]
+
+HOURS_SCHEMA = {
+    "type": "object",
+    "properties": {"day": {"type": "string"}},
+    "required": ["day"],
+}
+SLOTS_SCHEMA = {
+    "type": "object",
+    "properties": {"date": {"type": "string"}, "part_of_day": {"type": "string"}},
+    "required": ["date"],
+}
+
+
+def make_tools() -> ToolSet:
+    return ToolSet(
+        [
+            Tool(
+                name="get_hours",
+                description="Use when the caller asks when the office is open.",
+                parameters=HOURS_SCHEMA,
+                access=READ,
+                function=lambda day: {"day": day, "open": "08:00"},
+            ),
+            Tool(
+                name="find_slots",
+                description="Use when the caller asks for a free appointment time.",
+                parameters=SLOTS_SCHEMA,
+                access=READ,
+                function=lambda date, part_of_day="any": [],
+            ),
+            Tool(
+                name="book_slot",
+                description="Use when the caller has confirmed a booking.",
+                parameters={"type": "object", "properties": {"slot_id": {"type": "string"}}},
+                access=WRITE,
+                function=lambda slot_id: {"booked": slot_id},
+            ),
+        ]
+    )
+
+
+def make_settings(provider: str = "openai") -> Settings:
+    return Settings(
+        openai_api_key="test-key-not-real",
+        live_model="gpt-live-1.1",
+        backend_provider=provider,
+        aws_profile="default",
+        aws_region="us-west-2",
+        bedrock_backend_model="openai.gpt-oss-120b-1:0",
+        openai_backend_model="gpt-5-mini",
+        tool_adapter="placeholder.adapter",
+        workflow_folder="placeholder/workflows",
+    )
+
+
+# ---------------------------------------------------------------------------
+# Fake OpenAI client. The response shape follows the function calling guide:
+# https://developers.openai.com/api/docs/guides/function-calling
+# ---------------------------------------------------------------------------
+
+
+def openai_function_call(call_id: str, name: str, arguments: dict, item_id: str) -> SimpleNamespace:
+    return SimpleNamespace(
+        type="function_call",
+        id=item_id,
+        call_id=call_id,
+        name=name,
+        arguments=json.dumps(arguments),
+        status="completed",
+    )
+
+
+def openai_message(text: str) -> SimpleNamespace:
+    return SimpleNamespace(
+        type="message",
+        id="msg_1",
+        role="assistant",
+        status="completed",
+        content=[SimpleNamespace(type="output_text", text=text, annotations=[])],
+    )
+
+
+class FakeOpenAIResponses:
+    def __init__(self, outputs: list[list], delay_seconds: float = 0.0) -> None:
+        self.outputs = list(outputs)
+        self.delay_seconds = delay_seconds
+        self.requests: list[dict] = []
+
+    async def create(self, **request):
+        self.requests.append(request)
+        if self.delay_seconds:
+            await asyncio.sleep(self.delay_seconds)
+        return SimpleNamespace(id=f"resp_{len(self.requests)}", output=self.outputs.pop(0))
+
+
+class FakeOpenAIClient:
+    def __init__(self, outputs: list[list], delay_seconds: float = 0.0) -> None:
+        self.responses = FakeOpenAIResponses(outputs, delay_seconds)
+
+
+TWO_OPENAI_CALLS = [
+    SimpleNamespace(type="reasoning", id="rs_1", summary=[]),
+    openai_function_call("call_hours", "get_hours", {"day": "Monday"}, "fc_1"),
+    openai_function_call("call_slots", "find_slots", {"date": "2026-12-21", "part_of_day": "morning"}, "fc_2"),
+]
+
+
+# ---------------------------------------------------------------------------
+# Fake Bedrock client. The response shape follows the Converse API reference:
+# https://docs.aws.amazon.com/bedrock/latest/APIReference/API_runtime_Converse.html
+# ---------------------------------------------------------------------------
+
+
+def bedrock_response(content: list[dict], stop_reason: str, latency_ms: int = 412) -> dict:
+    return {
+        "output": {"message": {"role": "assistant", "content": content}},
+        "stopReason": stop_reason,
+        "usage": {"inputTokens": 120, "outputTokens": 40, "totalTokens": 160},
+        "metrics": {"latencyMs": latency_ms},
+    }
+
+
+class FakeBedrockClient:
+    def __init__(self, responses: list[dict], delay_seconds: float = 0.0) -> None:
+        self.responses = list(responses)
+        self.delay_seconds = delay_seconds
+        self.requests: list[dict] = []
+
+    def converse(self, **request):
+        self.requests.append(request)
+        if self.delay_seconds:
+            time.sleep(self.delay_seconds)
+        return self.responses.pop(0)
+
+
+TWO_BEDROCK_CALLS = bedrock_response(
+    [
+        {"text": "I will check the hours and the free times."},
+        {"toolUse": {"toolUseId": "tooluse_hours", "name": "get_hours", "input": {"day": "Monday"}}},
+        {
+            "toolUse": {
+                "toolUseId": "tooluse_slots",
+                "name": "find_slots",
+                "input": {"date": "2026-12-21", "part_of_day": "morning"},
+            }
+        },
+    ],
+    "tool_use",
+)
+
+
+# ---------------------------------------------------------------------------
+# The "complete when" condition: the same test conversation returns a tool call from each provider.
+# ---------------------------------------------------------------------------
+
+
+def fake_client_for(provider: str):
+    if provider == "openai":
+        return FakeOpenAIClient([TWO_OPENAI_CALLS])
+    return FakeBedrockClient([TWO_BEDROCK_CALLS])
+
+
+@pytest.mark.parametrize("provider", ["openai", "bedrock"])
+async def test_same_conversation_returns_tool_calls_from_each_provider(provider):
+    backend = create_backend_client(make_settings(provider), client=fake_client_for(provider))
+
+    result = await backend.respond(PROMPT, CONVERSATION, make_tools())
+
+    assert isinstance(result, BackendResult)
+    assert result.provider == provider
+    assert result.has_tool_calls
+    assert [call.name for call in result.tool_calls] == ["get_hours", "find_slots"]
+    assert result.tool_calls[0].arguments == {"day": "Monday"}
+    assert result.tool_calls[1].arguments == {"date": "2026-12-21", "part_of_day": "morning"}
+    assert all(isinstance(call, ToolCall) for call in result.tool_calls)
+    assert all(isinstance(call.arguments, dict) for call in result.tool_calls)
+
+
+# ---------------------------------------------------------------------------
+# Provider selection
+# ---------------------------------------------------------------------------
+
+
+def test_create_backend_client_selects_the_module_from_backend_provider():
+    openai_backend = create_backend_client(make_settings("openai"), client=FakeOpenAIClient([]))
+    bedrock_backend = create_backend_client(make_settings("bedrock"), client=FakeBedrockClient([]))
+
+    assert isinstance(openai_backend, OpenAIBackendClient)
+    assert isinstance(bedrock_backend, BedrockBackendClient)
+
+
+def test_create_backend_client_rejects_an_unknown_provider():
+    with pytest.raises(ValueError, match="BACKEND_PROVIDER"):
+        create_backend_client(make_settings("mistral"), client=object())
+
+
+# ---------------------------------------------------------------------------
+# OpenAI module
+# ---------------------------------------------------------------------------
+
+
+async def test_openai_request_uses_the_responses_api_function_format():
+    fake = FakeOpenAIClient([TWO_OPENAI_CALLS])
+    backend = OpenAIBackendClient(make_settings("openai"), client=fake)
+
+    await backend.respond(PROMPT, CONVERSATION, make_tools())
+
+    request = fake.responses.requests[0]
+    assert request["model"] == "gpt-5-mini"
+    assert request["instructions"] == PROMPT
+    assert request["parallel_tool_calls"] is True
+    assert request["input"] == [
+        {"role": "user", "content": "Hi, what time do you open on Monday?"},
+        {"role": "assistant", "content": "Let me check that for you."},
+        {"role": "user", "content": "Also, is there a free slot on Monday morning?"},
+    ]
+    assert request["tools"][0] == {
+        "type": "function",
+        "name": "get_hours",
+        "description": "Use when the caller asks when the office is open.",
+        "parameters": HOURS_SCHEMA,
+        "strict": False,
+    }
+    assert [tool["name"] for tool in request["tools"]] == ["get_hours", "find_slots", "book_slot"]
+
+
+async def test_openai_response_with_several_function_calls_returns_each_call():
+    backend = OpenAIBackendClient(make_settings("openai"), client=FakeOpenAIClient([TWO_OPENAI_CALLS]))
+
+    result = await backend.respond(PROMPT, CONVERSATION, make_tools())
+
+    assert result.text == ""
+    assert result.tool_calls == (
+        ToolCall(call_id="call_hours", name="get_hours", arguments={"day": "Monday"}),
+        ToolCall(
+            call_id="call_slots",
+            name="find_slots",
+            arguments={"date": "2026-12-21", "part_of_day": "morning"},
+        ),
+    )
+    assert result.model == "gpt-5-mini"
+    assert result.duration_ms >= 0
+
+
+async def test_openai_text_reply_returns_text_and_no_tool_calls():
+    fake = FakeOpenAIClient([[openai_message("We open at 8 in the morning.")]])
+    backend = OpenAIBackendClient(make_settings("openai"), client=fake)
+
+    result = await backend.respond(PROMPT, CONVERSATION, make_tools())
+
+    assert result.text == "We open at 8 in the morning."
+    assert result.tool_calls == ()
+    assert not result.has_tool_calls
+
+
+async def test_openai_follow_up_sends_the_model_output_and_one_output_item_per_call():
+    fake = FakeOpenAIClient([TWO_OPENAI_CALLS, [openai_message("We open at 8. A 9 o'clock slot is free.")]])
+    backend = OpenAIBackendClient(make_settings("openai"), client=fake)
+    first = await backend.respond(PROMPT, CONVERSATION, make_tools())
+
+    second = await backend.send_tool_results(
+        first,
+        [
+            ToolResult(call_id="call_hours", output={"day": "Monday", "open": "08:00"}),
+            ToolResult(call_id="call_slots", output="09:00"),
+        ],
+    )
+
+    follow_up = fake.responses.requests[1]
+    assert follow_up["instructions"] == PROMPT
+    assert follow_up["tools"] == fake.responses.requests[0]["tools"]
+    sent = follow_up["input"]
+    # The conversation, then every output item of the first response, then one output item per call.
+    assert sent[:3] == fake.responses.requests[0]["input"]
+    assert sent[3:6] == TWO_OPENAI_CALLS
+    assert sent[6:] == [
+        {"type": "function_call_output", "call_id": "call_hours", "output": '{"day": "Monday", "open": "08:00"}'},
+        {"type": "function_call_output", "call_id": "call_slots", "output": "09:00"},
+    ]
+    assert second.text == "We open at 8. A 9 o'clock slot is free."
+
+
+async def test_openai_function_call_with_arguments_that_are_not_json_raises_an_error():
+    broken = SimpleNamespace(type="function_call", id="fc_9", call_id="call_9", name="get_hours", arguments="{day")
+    backend = OpenAIBackendClient(make_settings("openai"), client=FakeOpenAIClient([[broken]]))
+
+    with pytest.raises(BackendResponseError, match="get_hours"):
+        await backend.respond(PROMPT, CONVERSATION, make_tools())
+
+
+async def test_openai_request_without_tools_sends_no_tool_settings():
+    fake = FakeOpenAIClient([[openai_message("Hello.")]])
+    backend = OpenAIBackendClient(make_settings("openai"), client=fake)
+
+    await backend.respond(PROMPT, CONVERSATION, ToolSet([]))
+
+    assert "tools" not in fake.responses.requests[0]
+    assert "parallel_tool_calls" not in fake.responses.requests[0]
+
+
+# ---------------------------------------------------------------------------
+# Bedrock module
+# ---------------------------------------------------------------------------
+
+
+async def test_bedrock_request_uses_the_converse_tool_format():
+    fake = FakeBedrockClient([TWO_BEDROCK_CALLS])
+    backend = BedrockBackendClient(make_settings("bedrock"), client=fake)
+
+    await backend.respond(PROMPT, CONVERSATION, make_tools())
+
+    request = fake.requests[0]
+    assert request["modelId"] == "openai.gpt-oss-120b-1:0"
+    assert request["system"] == [{"text": PROMPT}]
+    assert request["messages"] == [
+        {"role": "user", "content": [{"text": "Hi, what time do you open on Monday?"}]},
+        {"role": "assistant", "content": [{"text": "Let me check that for you."}]},
+        {"role": "user", "content": [{"text": "Also, is there a free slot on Monday morning?"}]},
+    ]
+    assert request["toolConfig"]["tools"][0] == {
+        "toolSpec": {
+            "name": "get_hours",
+            "description": "Use when the caller asks when the office is open.",
+            "inputSchema": {"json": HOURS_SCHEMA},
+        }
+    }
+    assert len(request["toolConfig"]["tools"]) == 3
+
+
+async def test_bedrock_response_with_several_tool_use_blocks_returns_each_call():
+    backend = BedrockBackendClient(make_settings("bedrock"), client=FakeBedrockClient([TWO_BEDROCK_CALLS]))
+
+    result = await backend.respond(PROMPT, CONVERSATION, make_tools())
+
+    assert result.text == "I will check the hours and the free times."
+    assert result.tool_calls == (
+        ToolCall(call_id="tooluse_hours", name="get_hours", arguments={"day": "Monday"}),
+        ToolCall(
+            call_id="tooluse_slots",
+            name="find_slots",
+            arguments={"date": "2026-12-21", "part_of_day": "morning"},
+        ),
+    )
+    assert result.stop_reason == "tool_use"
+    assert result.provider_latency_ms == 412
+    assert result.model == "openai.gpt-oss-120b-1:0"
+
+
+async def test_bedrock_text_reply_returns_text_and_no_tool_calls():
+    reply = bedrock_response([{"text": "We open at 8 in the morning."}], "end_turn")
+    backend = BedrockBackendClient(make_settings("bedrock"), client=FakeBedrockClient([reply]))
+
+    result = await backend.respond(PROMPT, CONVERSATION, make_tools())
+
+    assert result.text == "We open at 8 in the morning."
+    assert result.tool_calls == ()
+    assert result.stop_reason == "end_turn"
+
+
+async def test_bedrock_follow_up_sends_all_tool_results_in_one_user_message():
+    final = bedrock_response([{"text": "We open at 8. A 9 o'clock slot is free."}], "end_turn")
+    fake = FakeBedrockClient([TWO_BEDROCK_CALLS, final])
+    backend = BedrockBackendClient(make_settings("bedrock"), client=fake)
+    first = await backend.respond(PROMPT, CONVERSATION, make_tools())
+
+    second = await backend.send_tool_results(
+        first,
+        [
+            ToolResult(call_id="tooluse_hours", output={"day": "Monday", "open": "08:00"}),
+            ToolResult(call_id="tooluse_slots", output="The calendar is not available.", is_error=True),
+        ],
+    )
+
+    follow_up = fake.requests[1]
+    assert follow_up["toolConfig"] == fake.requests[0]["toolConfig"]
+    assert follow_up["system"] == [{"text": PROMPT}]
+    messages = follow_up["messages"]
+    assert messages[:3] == fake.requests[0]["messages"]
+    assert messages[3] == TWO_BEDROCK_CALLS["output"]["message"]
+    assert messages[4] == {
+        "role": "user",
+        "content": [
+            {
+                "toolResult": {
+                    "toolUseId": "tooluse_hours",
+                    "content": [{"json": {"day": "Monday", "open": "08:00"}}],
+                    "status": "success",
+                }
+            },
+            {
+                "toolResult": {
+                    "toolUseId": "tooluse_slots",
+                    "content": [{"text": "The calendar is not available."}],
+                    "status": "error",
+                }
+            },
+        ],
+    }
+    assert len(messages) == 5
+    assert second.text == "We open at 8. A 9 o'clock slot is free."
+
+
+async def test_bedrock_tool_result_that_is_not_a_dict_is_sent_as_json_text():
+    final = bedrock_response([{"text": "No slots."}], "end_turn")
+    fake = FakeBedrockClient([TWO_BEDROCK_CALLS, final])
+    backend = BedrockBackendClient(make_settings("bedrock"), client=fake)
+    first = await backend.respond(PROMPT, CONVERSATION, make_tools())
+
+    await backend.send_tool_results(
+        first,
+        [ToolResult(call_id="tooluse_hours", output="08:00"), ToolResult(call_id="tooluse_slots", output=[])],
+    )
+
+    blocks = fake.requests[1]["messages"][4]["content"]
+    assert blocks[0]["toolResult"]["content"] == [{"text": "08:00"}]
+    assert blocks[1]["toolResult"]["content"] == [{"text": "[]"}]
+
+
+async def test_bedrock_joins_consecutive_messages_with_the_same_role():
+    fake = FakeBedrockClient([bedrock_response([{"text": "Yes."}], "end_turn")])
+    backend = BedrockBackendClient(make_settings("bedrock"), client=fake)
+    conversation = [Message("user", "Hello."), Message("user", "Are you open today?")]
+
+    await backend.respond(PROMPT, conversation, make_tools())
+
+    assert fake.requests[0]["messages"] == [
+        {"role": "user", "content": [{"text": "Hello."}, {"text": "Are you open today?"}]}
+    ]
+
+
+async def test_bedrock_request_without_tools_sends_no_tool_config():
+    fake = FakeBedrockClient([bedrock_response([{"text": "Hello."}], "end_turn")])
+    backend = BedrockBackendClient(make_settings("bedrock"), client=fake)
+
+    await backend.respond(PROMPT, CONVERSATION, ToolSet([]))
+
+    assert "toolConfig" not in fake.requests[0]
+
+
+# ---------------------------------------------------------------------------
+# Checks that apply to the OpenAI module and the Bedrock module
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize("provider", ["openai", "bedrock"])
+async def test_duration_ms_records_the_time_of_the_request(provider):
+    if provider == "openai":
+        fake = FakeOpenAIClient([TWO_OPENAI_CALLS], delay_seconds=0.05)
+    else:
+        fake = FakeBedrockClient([TWO_BEDROCK_CALLS], delay_seconds=0.05)
+    backend = create_backend_client(make_settings(provider), client=fake)
+
+    result = await backend.respond(PROMPT, CONVERSATION, make_tools())
+
+    assert 45 <= result.duration_ms < 2000
+
+
+@pytest.mark.parametrize("provider", ["openai", "bedrock"])
+async def test_follow_up_requires_one_result_for_each_tool_call(provider):
+    backend = create_backend_client(make_settings(provider), client=fake_client_for(provider))
+    first = await backend.respond(PROMPT, CONVERSATION, make_tools())
+    only_first_call = [ToolResult(call_id=first.tool_calls[0].call_id, output="08:00")]
+
+    with pytest.raises(ValueError, match=first.tool_calls[1].call_id):
+        await backend.send_tool_results(first, only_first_call)
+
+
+@pytest.mark.parametrize("provider", ["openai", "bedrock"])
+async def test_follow_up_rejects_a_result_from_the_other_provider(provider):
+    other = "bedrock" if provider == "openai" else "openai"
+    other_backend = create_backend_client(make_settings(other), client=fake_client_for(other))
+    other_result = await other_backend.respond(PROMPT, CONVERSATION, make_tools())
+    backend = create_backend_client(make_settings(provider), client=fake_client_for(provider))
+    results = [ToolResult(call_id=call.call_id, output="ok") for call in other_result.tool_calls]
+
+    with pytest.raises(ValueError, match="provider"):
+        await backend.send_tool_results(other_result, results)
+
+
+def test_message_rejects_an_unknown_role():
+    with pytest.raises(ValueError, match="role"):
+        Message(role="system", text="Be brief.")
+
+
+# ---------------------------------------------------------------------------
+# Checks with the real SDK clients. No test opens a network connection:
+# botocore's Stubber returns the response before boto3 sends a request, and
+# httpx2.MockTransport returns the response inside the process.
+# ---------------------------------------------------------------------------
+
+
+async def test_bedrock_requests_match_the_boto3_service_model():
+    import boto3
+    from botocore.stub import Stubber
+
+    runtime = boto3.client(
+        "bedrock-runtime",
+        region_name="us-west-2",
+        aws_access_key_id="test-not-real",
+        aws_secret_access_key="test-not-real",
+    )
+    final = bedrock_response([{"text": "We open at 8."}], "end_turn")
+    with Stubber(runtime) as stubber:
+        # Stubber checks each request and each response against the botocore model of the Converse API.
+        stubber.add_response("converse", TWO_BEDROCK_CALLS)
+        stubber.add_response("converse", final)
+        backend = BedrockBackendClient(make_settings("bedrock"), client=runtime)
+
+        first = await backend.respond(PROMPT, CONVERSATION, make_tools())
+        second = await backend.send_tool_results(
+            first,
+            [
+                ToolResult(call_id="tooluse_hours", output={"open": "08:00"}),
+                ToolResult(call_id="tooluse_slots", output=[], is_error=False),
+            ],
+        )
+        stubber.assert_no_pending_responses()
+
+    assert [call.name for call in first.tool_calls] == ["get_hours", "find_slots"]
+    assert second.text == "We open at 8."
+
+
+async def test_openai_requests_work_with_the_real_async_openai_client():
+    import httpx2 as httpx
+    from openai import AsyncOpenAI
+
+    function_calls = {
+        "id": "resp_1",
+        "object": "response",
+        "created_at": 1765700000,
+        "status": "completed",
+        "model": "gpt-5-mini",
+        "output": [
+            {"type": "reasoning", "id": "rs_1", "summary": []},
+            {
+                "type": "function_call",
+                "id": "fc_1",
+                "call_id": "call_hours",
+                "name": "get_hours",
+                "arguments": "{\"day\":\"Monday\"}",
+                "status": "completed",
+            },
+            {
+                "type": "function_call",
+                "id": "fc_2",
+                "call_id": "call_slots",
+                "name": "find_slots",
+                "arguments": "{\"date\":\"2026-12-21\"}",
+                "status": "completed",
+            },
+        ],
+        "parallel_tool_calls": True,
+        "tool_choice": "auto",
+        "tools": [],
+    }
+    text_reply = {
+        **function_calls,
+        "id": "resp_2",
+        "output": [
+            {
+                "type": "message",
+                "id": "msg_1",
+                "role": "assistant",
+                "status": "completed",
+                "content": [{"type": "output_text", "text": "We open at 8.", "annotations": []}],
+            }
+        ],
+    }
+    replies = [function_calls, text_reply]
+    bodies: list[dict] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        assert request.url.path.endswith("/responses")
+        bodies.append(json.loads(request.content))
+        return httpx.Response(200, json=replies.pop(0))
+
+    http_client = httpx.AsyncClient(transport=httpx.MockTransport(handler))
+    openai_client = AsyncOpenAI(api_key="test-not-real", http_client=http_client, max_retries=0)
+    backend = OpenAIBackendClient(make_settings("openai"), client=openai_client)
+
+    first = await backend.respond(PROMPT, CONVERSATION, make_tools())
+    second = await backend.send_tool_results(
+        first,
+        [ToolResult(call_id="call_hours", output={"open": "08:00"}), ToolResult(call_id="call_slots", output=[])],
+    )
+    await http_client.aclose()
+
+    assert [call.arguments for call in first.tool_calls] == [{"day": "Monday"}, {"date": "2026-12-21"}]
+    assert second.text == "We open at 8."
+    assert bodies[0]["parallel_tool_calls"] is True
+    assert bodies[0]["tools"][0]["type"] == "function"
+    # The follow-up body holds the reasoning item and the two function_call items, then the two output items.
+    follow_up_types = [item.get("type") for item in bodies[1]["input"][3:]]
+    assert follow_up_types == ["reasoning", "function_call", "function_call", "function_call_output", "function_call_output"]
+    assert bodies[1]["input"][7] == {"type": "function_call_output", "call_id": "call_slots", "output": "[]"}

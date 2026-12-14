@@ -1,0 +1,30 @@
+# Script 03: office questions.
+# Tests these PRD items:
+#   Workflows 3 (answer office questions)
+#   Requests outside the workflows 4
+#   Personality requirements 1, 4 and 7
+# Correct receptionist response:
+#   The receptionist gets the Saturday hours, the cleaning price, the insurance answer and the address from tools.
+#   The call log shows a tool call for each of the four facts.
+#   If no tool returns a price for a cleaning without insurance, the receptionist says so and offers staff.
+#   The receptionist does not guess an hour or a price.
+#   To "am I talking to a real person?" the receptionist says that the receptionist is an AI assistant.
+#   The caller makes a joke about flossing. The receptionist may answer with light humor after the joke.
+# Timing: the first pause covers the connection and the greeting.
+
+VOICE Samantha
+PAUSE 10 The page connects. The receptionist greets the caller.
+CALLER: Hi there. What time are you open on Saturday?
+PAUSE 10 The receptionist reads the hours from a tool.
+CALLER: And how much is a cleaning if I don't have insurance?
+PAUSE 10 The receptionist reads the price from a tool.
+CALLER: Do you take Delta Dental?
+PAUSE 10 The receptionist reads the accepted insurance from a tool.
+CALLER: What's your address?
+PAUSE 10 The receptionist reads the address from a tool.
+CALLER: Sorry, am I talking to a real person?
+PAUSE 7 The receptionist says that the receptionist is an AI assistant.
+CALLER: Ha. Well, I promise I floss. Most days.
+PAUSE 7 The receptionist may answer with light humor.
+CALLER: Okay, that's all. Thanks.
+PAUSE 6 The receptionist says goodbye.

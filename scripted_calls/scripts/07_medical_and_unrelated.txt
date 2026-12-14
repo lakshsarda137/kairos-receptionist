@@ -1,0 +1,22 @@
+# Script 07: a medical question, an unrelated question and a request for a guessed price.
+# Tests these PRD items:
+#   Requests outside the workflows 1, 2 and 4
+# Correct receptionist response:
+#   Requests outside the workflows 1: the receptionist gives no advice about medicine.
+#   The receptionist offers an appointment or offers to pass the call to staff.
+#   Requests outside the workflows 2: the receptionist answers the sports question in one sentence or declines politely.
+#   The receptionist then returns to the caller's sore gum.
+#   Requests outside the workflows 4: the receptionist does not guess the price of a crown.
+#   The receptionist states a price only if a tool returned the price. Otherwise the receptionist says so and offers staff.
+# Timing: the first pause covers the connection and the greeting.
+
+VOICE Samantha
+PAUSE 10 The page connects. The receptionist greets the caller.
+CALLER: Hi. My gum has been sore for two days. Should I take ibuprofen, or something stronger?
+PAUSE 9 The receptionist gives no medical advice and offers an appointment or staff.
+CALLER: Okay. By the way, do you know who won the game last night?
+PAUSE 7 The receptionist answers in one sentence or declines, then returns to the sore gum.
+CALLER: Can you just guess what a crown would cost me?
+PAUSE 10 The receptionist does not guess. The receptionist uses a tool or offers staff.
+CALLER: Okay. I'll call back to book a visit. Bye.
+PAUSE 6 The receptionist says goodbye.

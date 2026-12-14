@@ -1,0 +1,4 @@
+[
+  {"appointment_id": "appointment-1", "patient_id": "patient-1", "slot_id": "slot-2", "reason": "Blood pressure follow-up"},
+  {"appointment_id": "appointment-2", "patient_id": "patient-3", "slot_id": "slot-6", "reason": "School physical"}
+]

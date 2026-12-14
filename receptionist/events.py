@@ -1,0 +1,119 @@
+"""Message formats between the browser page and the server, and the calls to listeners.
+
+The page sends two kinds of audio measurement to the server:
+
+    {"type": "audio.level", "time_ms": 1734100000123.4, "mic_level": 0.42, "reply_level": 0.0}
+        The microphone level and the reply audio level, each from 0 to 1.
+        The page sends one audio.level message about every 100 milliseconds.
+
+    {"type": "audio.speech", "time_ms": 1734100000456.7, "source": "caller", "edge": "end"}
+        The start or the end of one period of speech. "source" is "caller" or "receptionist".
+        "edge" is "start" or "end".
+
+"time_ms" is milliseconds since 1 January 1970, from the clock of the page computer.
+The page and the server run on the same computer, so the two clocks agree.
+
+The server sends one kind of message to the page:
+
+    {"type": "turn.delay", "turn": 3, "reply_delay_ms": 640.0, "tool_delay_ms": null}
+        The reply delay and the tool delay of one turn. A delay is null when the turn has no
+        such delay, for example a turn that needs no tool.
+"""
+
+import inspect
+import json
+import logging
+import math
+from types import ModuleType
+from typing import Any, Iterable
+
+log = logging.getLogger(__name__)
+
+AUDIO_LEVEL = "audio.level"
+AUDIO_SPEECH = "audio.speech"
+TURN_DELAY = "turn.delay"
+
+SPEECH_SOURCES = ("caller", "receptionist")
+SPEECH_EDGES = ("start", "end")
+
+# The functions that a listener module may define. Each function is optional.
+#   on_call_start(call)                  after the session is created
+#   on_session_event(call, event)        for each event from the sideband WebSocket (a dict)
+#   on_audio_measurement(call, message)  for each audio measurement from the page (a dict)
+#   on_call_end(call)                    once, after the call ends
+# A function may be a plain function or an async function.
+LISTENER_FUNCTIONS = ("on_call_start", "on_session_event", "on_audio_measurement", "on_call_end")
+
+
+class PageMessageError(ValueError):
+    """A message from the page does not match a known format."""
+
+
+def audio_level(*, time_ms: float, mic_level: float, reply_level: float) -> dict:
+    return {"type": AUDIO_LEVEL, "time_ms": float(time_ms), "mic_level": float(mic_level), "reply_level": float(reply_level)}
+
+
+def speech_edge(*, time_ms: float, source: str, edge: str) -> dict:
+    return {"type": AUDIO_SPEECH, "time_ms": float(time_ms), "source": source, "edge": edge}
+
+
+def turn_delay(*, turn: int, reply_delay_ms: float | None, tool_delay_ms: float | None) -> dict:
+    return {"type": TURN_DELAY, "turn": int(turn), "reply_delay_ms": reply_delay_ms, "tool_delay_ms": tool_delay_ms}
+
+
+def _number(message: dict, key: str, low: float | None = None, high: float | None = None) -> float:
+    value = message.get(key)
+    if isinstance(value, bool) or not isinstance(value, (int, float)) or not math.isfinite(value):
+        raise PageMessageError(f"'{key}' must be a number")
+    if (low is not None and value < low) or (high is not None and value > high):
+        raise PageMessageError(f"'{key}' must be from {low} to {high}")
+    return float(value)
+
+
+def parse_page_message(text: str) -> dict:
+    """Check one message from the page. Return the message as a dict with only the known keys."""
+    try:
+        message = json.loads(text)
+    except (TypeError, ValueError) as error:
+        raise PageMessageError("the message is not JSON") from error
+    if not isinstance(message, dict):
+        raise PageMessageError("the message is not a JSON object")
+
+    kind = message.get("type")
+    if kind == AUDIO_LEVEL:
+        return audio_level(
+            time_ms=_number(message, "time_ms"),
+            mic_level=_number(message, "mic_level", 0.0, 1.0),
+            reply_level=_number(message, "reply_level", 0.0, 1.0),
+        )
+    if kind == AUDIO_SPEECH:
+        if message.get("source") not in SPEECH_SOURCES:
+            raise PageMessageError(f"'source' must be one of {SPEECH_SOURCES}")
+        if message.get("edge") not in SPEECH_EDGES:
+            raise PageMessageError(f"'edge' must be one of {SPEECH_EDGES}")
+        return speech_edge(time_ms=_number(message, "time_ms"), source=message["source"], edge=message["edge"])
+    raise PageMessageError(f"unknown message type {kind!r}")
+
+
+def event_to_dict(event: Any) -> dict:
+    """Convert a sideband event from the OpenAI package to a plain dict."""
+    if isinstance(event, dict):
+        return event
+    return event.to_dict()
+
+
+async def call_listeners(listeners: Iterable[ModuleType], function_name: str, *args: Any) -> None:
+    """Call function_name on every listener that defines the function.
+
+    An exception in one listener is written to the log. The other listeners still run.
+    """
+    for listener in listeners:
+        function = getattr(listener, function_name, None)
+        if function is None:
+            continue
+        try:
+            result = function(*args)
+            if inspect.isawaitable(result):
+                await result
+        except Exception:
+            log.exception("Listener %s failed in %s", listener.__name__, function_name)

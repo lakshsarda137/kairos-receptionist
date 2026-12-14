@@ -1,0 +1,75 @@
+# Emergency rules of the dental sector.
+# See receptionist/sector.py for the file format. Each rule needs at least one published source with a URL.
+# Each quote is copied word for word from the page. " ... " joins two parts of the same page.
+# The NHS page is from the United Kingdom, where the emergency number is 999. The rule uses 911 for the United States.
+
+[[rule]]
+id = "breathing_or_swelling"
+text = """
+When the caller has trouble breathing, speaking or swallowing, a lot of swelling in the mouth,
+a swollen or painful eye, or swelling of the face, eyes or tongue, tell the caller to call 911 now.
+"""
+
+[[rule.source]]
+title = "Dental abscess"
+publisher = "NHS (National Health Service, United Kingdom)"
+url = "https://www.nhs.uk/conditions/dental-abscess/"
+quote = "Immediate action required: Call 999 or go to A&E if you: ... are finding it hard to breathe, speak or swallow ... have a lot of swelling in your mouth ... have a swollen or painful eye"
+checked = 2026-12-14
+
+[[rule.source]]
+title = "Recognizing medical emergencies"
+publisher = "MedlinePlus, U.S. National Library of Medicine"
+url = "https://medlineplus.gov/ency/article/001927.htm"
+quote = "Breathing problems (difficulty breathing, shortness of breath) ... Swelling of the face, eyes, or tongue"
+checked = 2026-12-14
+
+[[rule]]
+id = "other_medical_emergency"
+text = """
+When the caller describes bleeding that will not stop, chest pain or discomfort, fainting,
+sudden dizziness, weakness or change in vision, or sudden confusion, tell the caller to call 911 now.
+"""
+
+[[rule.source]]
+title = "Recognizing medical emergencies"
+publisher = "MedlinePlus, U.S. National Library of Medicine"
+url = "https://medlineplus.gov/ency/article/001927.htm"
+quote = "Bleeding that will not stop ... Chest pain or discomfort lasting for two minutes or more ... Fainting or loss of consciousness ... Sudden dizziness, weakness, or change in vision ... You can also call 911 or the local emergency number or go to the hospital emergency room. DO NOT delay."
+checked = 2026-12-14
+
+[[rule]]
+id = "knocked_out_tooth"
+text = """
+When the caller says that a tooth was knocked out, say that a dentist needs to see the caller within 30 minutes.
+Then pass the call to staff right away, and state in the summary that a tooth was knocked out.
+"""
+
+[[rule.source]]
+title = "Knocked Out Teeth"
+publisher = "American Association of Endodontists"
+url = "https://www.aae.org/patients/dental-symptoms/knocked-out-teeth/"
+quote = "See an endodontist or dentist within 30 minutes of the injury."
+checked = 2026-12-14
+
+[[rule]]
+id = "urgent_dental_problem"
+text = """
+When the caller describes a toothache that does not go away, a cracked tooth, a bitten tongue or lip,
+or an object stuck in the mouth, acknowledge the problem in one short sentence.
+Then pass the call to staff with a short summary of the problem.
+"""
+
+[[rule.source]]
+title = "Dental Emergencies"
+publisher = "MouthHealthy, American Dental Association"
+url = "https://www.mouthhealthy.org/all-topics-a-z/dental-emergencies"
+quote = "When you have a dental emergency, it’s important to visit your dentist or an emergency room as soon as possible."
+checked = 2026-12-14
+
+[[rule.source]]
+title = "Tooth abscess"
+publisher = "MedlinePlus, U.S. National Library of Medicine"
+url = "https://medlineplus.gov/ency/article/001060.htm"
+quote = "Contact your dentist if you have a throbbing toothache that does not go away"
+checked = 2026-12-14

@@ -1,0 +1,33 @@
+# Script 01: book an appointment.
+# Tests these PRD items:
+#   Workflows 1 (book an appointment)
+#   Personality requirements 1, 2, 3, 5 and 6
+#   Confirmation before a write 1, 2 and 3
+#   Unclear speech 2
+# Correct receptionist response:
+#   The receptionist spells the name "Dana Whitlock" back before the receptionist searches for the patient.
+#   The receptionist offers only open slots that a tool returned.
+#   The receptionist says each day and time as a person says them, for example "Tuesday at nine thirty".
+#   The receptionist reads the appointment details and waits for "yes" before the booking is written.
+#   The call log shows that the server stored the booking at the first request.
+#   The call log shows that the server ran the booking only after the caller said "yes".
+#   The receptionist uses the name Dana after the caller gives the name.
+# Timing: the first pause covers the connection and the greeting.
+#   A pause after a line that needs a tool is longer than other pauses.
+
+VOICE Samantha
+PAUSE 10 The page connects. The receptionist greets the caller.
+CALLER: Hi. I'd like to book a teeth cleaning, please.
+PAUSE 7 The receptionist asks for the caller's name.
+CALLER: My name is Dana Whitlock.
+PAUSE 8 The receptionist spells the name back.
+CALLER: Yes, that's right.
+PAUSE 10 The receptionist searches for the patient and asks for a day.
+CALLER: Next Tuesday morning, if you have anything.
+PAUSE 11 The receptionist checks the open slots and offers some.
+CALLER: The first time you said works for me.
+PAUSE 10 The receptionist reads the appointment details and asks for a yes.
+CALLER: Yes, please book it.
+PAUSE 10 The server runs the booking. The receptionist confirms the booking.
+CALLER: Great, thank you. Bye.
+PAUSE 6 The receptionist says goodbye.

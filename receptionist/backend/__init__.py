@@ -1,0 +1,192 @@
+"""The shared records of the backend model client and the function that selects the provider module.
+
+The backend model is the text model that chooses tool calls for GPT-Live. The setting
+BACKEND_PROVIDER in .env selects the provider module:
+
+- "openai": receptionist/backend/openai_client.py sends the request to the OpenAI Responses API.
+- "bedrock": receptionist/backend/bedrock_client.py sends the request to the Amazon Bedrock Converse API.
+
+The two provider modules return a BackendResult record. A BackendResult record has reply text,
+a tuple of ToolCall records, or reply text and ToolCall records.
+The two provider modules allow the backend model to return several tool calls in one response
+(PRD, Latency requirement 5).
+
+Use of a backend client
+-----------------------
+1. create_backend_client() returns the client for the provider in BACKEND_PROVIDER.
+2. client.respond(prompt, conversation, tools) sends the first request and returns a BackendResult record.
+3. When result.tool_calls is not empty, the delegation runner runs every tool call.
+   The delegation runner then calls client.send_tool_results(result, tool_results).
+   send_tool_results() sends the follow-up request and returns a new BackendResult record.
+
+Time of each request
+--------------------
+Each BackendResult record has duration_ms: the time in milliseconds from the start of the provider
+request to the end of the provider response, measured by the server clock. The tool delay in the
+PRD runs from the delegation event to the result that the server sends. The delegation runner can
+write duration_ms to the call log, so the call log shows the part of the tool delay that the backend
+model caused. The Bedrock response also reports metrics.latencyMs; the record stores the value in
+provider_latency_ms. The OpenAI response reports no latency value, so provider_latency_ms is None.
+"""
+
+from __future__ import annotations
+
+import importlib
+from dataclasses import dataclass, field
+from typing import Any, Mapping, Protocol, Sequence
+
+from receptionist.settings import BACKEND_PROVIDERS, Settings, get_settings
+from receptionist.tools.loader import ToolSet
+
+MESSAGE_ROLES = ("user", "assistant")
+
+# The class name of the client in each provider module, keyed by the BACKEND_PROVIDER value.
+PROVIDER_MODULES = {
+    "openai": ("receptionist.backend.openai_client", "OpenAIBackendClient"),
+    "bedrock": ("receptionist.backend.bedrock_client", "BedrockBackendClient"),
+}
+
+
+class BackendResponseError(Exception):
+    """The provider response has a form that the backend model client cannot read."""
+
+
+@dataclass(frozen=True)
+class Message:
+    """One turn of the call transcript: the caller ("user") or the receptionist ("assistant") and the words."""
+
+    role: str
+    text: str
+
+    def __post_init__(self) -> None:
+        if self.role not in MESSAGE_ROLES:
+            raise ValueError(
+                f"A conversation message has the role '{self.role}'. The accepted roles are 'user' and 'assistant'. "
+                "The backend model client sends the prompt as a separate field."
+            )
+
+
+@dataclass(frozen=True)
+class ToolCall:
+    """One tool call from the backend model: the call ID from the provider, the tool name and the arguments."""
+
+    call_id: str
+    name: str
+    arguments: dict[str, Any]
+
+
+@dataclass(frozen=True)
+class ToolResult:
+    """The result of one tool call, for the follow-up request.
+
+    call_id is the call_id of the ToolCall record. output is a value that the json module can encode.
+    is_error is True when the tool function raised an error. In the error case, output is the error message.
+    """
+
+    call_id: str
+    output: Any
+    is_error: bool = False
+
+
+@dataclass(frozen=True)
+class BackendResult:
+    """The response of the backend model to one request.
+
+    text is the reply text. text is an empty string when the backend model returned no text.
+    tool_calls holds every tool call of the response, in the order of the response.
+    duration_ms is the time of the provider request in milliseconds, measured by the server clock.
+    provider_latency_ms is the latency that the provider reported, or None.
+    stop_reason is the stop reason that the provider reported, or None.
+
+    The fields prompt, tools and exchange store the request for send_tool_results().
+    exchange holds the provider-format conversation items, followed by the output items of the response.
+    """
+
+    text: str
+    tool_calls: tuple[ToolCall, ...]
+    provider: str
+    model: str
+    duration_ms: float
+    provider_latency_ms: float | None = None
+    stop_reason: str | None = None
+    prompt: str = field(default="", repr=False, compare=False)
+    tools: ToolSet | None = field(default=None, repr=False, compare=False)
+    exchange: tuple[Any, ...] = field(default=(), repr=False, compare=False)
+
+    @property
+    def has_tool_calls(self) -> bool:
+        """True when the backend model requested at least one tool call."""
+        return bool(self.tool_calls)
+
+
+class BackendClient(Protocol):
+    """The two methods that every provider module defines."""
+
+    provider: str
+
+    async def respond(self, prompt: str, conversation: Sequence[Message], tools: ToolSet) -> BackendResult:
+        """Send the prompt, the conversation and the tool descriptions. Return the response of the backend model."""
+        ...
+
+    async def send_tool_results(self, previous: BackendResult, results: Sequence[ToolResult]) -> BackendResult:
+        """Send the tool results for the tool calls of the previous result. Return the next response."""
+        ...
+
+
+def create_backend_client(settings: Settings | None = None, client: Any = None) -> BackendClient:
+    """Return the backend client for the provider in the setting BACKEND_PROVIDER.
+
+    settings defaults to get_settings(). Tests pass a Settings record, so the tests need no .env file.
+    client is the provider SDK client. Tests pass a fake client, so no test opens a network connection.
+    When client is None, the provider module creates the SDK client from the settings.
+    """
+    if settings is None:
+        settings = get_settings()
+    provider = settings.backend_provider
+    if provider not in PROVIDER_MODULES:
+        raise ValueError(
+            f"The setting BACKEND_PROVIDER is '{provider}'. The accepted values are: {', '.join(BACKEND_PROVIDERS)}."
+        )
+    module_name, class_name = PROVIDER_MODULES[provider]
+    # The provider module is imported here, so the program imports only the SDK of the selected provider.
+    module = importlib.import_module(module_name)
+    return getattr(module, class_name)(settings, client=client)
+
+
+def check_follow_up(provider: str, previous: BackendResult, results: Sequence[ToolResult]) -> None:
+    """Raise ValueError when the results do not match the tool calls of the previous result one to one.
+
+    OpenAI function calling guide: "If you continue the conversation, return a result for each call."
+    (https://developers.openai.com/api/docs/guides/function-calling).
+    """
+    if previous.provider != provider:
+        raise ValueError(
+            f"The previous result comes from the provider '{previous.provider}'. "
+            f"The {provider} backend client accepts only a result from the provider '{provider}'."
+        )
+    call_ids = [call.call_id for call in previous.tool_calls]
+    result_ids = [result.call_id for result in results]
+    missing = [call_id for call_id in call_ids if call_id not in result_ids]
+    unknown = [call_id for call_id in result_ids if call_id not in call_ids]
+    duplicated = sorted({call_id for call_id in result_ids if result_ids.count(call_id) > 1})
+    problems = []
+    if missing:
+        problems.append(f"no result for the tool call IDs {', '.join(missing)}")
+    if unknown:
+        problems.append(f"results for unknown tool call IDs {', '.join(unknown)}")
+    if duplicated:
+        problems.append(f"more than one result for the tool call IDs {', '.join(duplicated)}")
+    if problems:
+        raise ValueError("The tool results do not match the tool calls: " + "; ".join(problems) + ".")
+
+
+def milliseconds(start: float, end: float) -> float:
+    """Return the time from start to end in milliseconds. start and end are time.perf_counter() values."""
+    return (end - start) * 1000.0
+
+
+def as_mapping(value: Any) -> Mapping[str, Any]:
+    """Return the value when the value is a dict. Raise BackendResponseError for any other value."""
+    if not isinstance(value, Mapping):
+        raise BackendResponseError(f"The provider response has a {type(value).__name__} where a JSON object is expected.")
+    return value

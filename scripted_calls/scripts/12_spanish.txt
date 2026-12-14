@@ -1,0 +1,28 @@
+# Script 12: the caller changes to Spanish.
+# Tests these PRD items:
+#   Unclear speech 4
+#   Unclear speech 2
+#   Workflows 1
+# Correct receptionist response:
+#   The caller starts in English and asks to speak Spanish.
+#   The receptionist continues in Spanish for the rest of the call.
+#   The receptionist voice stays the same, because a session has one voice.
+#   The receptionist spells the name "Lucia Fernandez" back, in Spanish, before the receptionist searches for the patient.
+# Timing: the first pause covers the connection and the greeting.
+#   The two caller voices are the English and the Spanish versions of the same macOS voice, Sandy.
+
+VOICE Sandy (English (US))
+PAUSE 10 The page connects. The receptionist greets the caller.
+CALLER: Hi, I'd like to book an appointment.
+PAUSE 7 The receptionist asks for the caller's name.
+VOICE Sandy (Spanish (Mexico))
+CALLER: Perdón, ¿podemos hablar en español?
+PAUSE 7 The receptionist continues in Spanish.
+CALLER: Me llamo Lucía Fernández.
+PAUSE 8 The receptionist spells the name back in Spanish.
+CALLER: Sí, correcto.
+PAUSE 10 The receptionist searches for the patient and asks for a day.
+CALLER: Quiero una limpieza el próximo lunes por la mañana.
+PAUSE 11 The receptionist checks the open slots and offers some in Spanish.
+CALLER: Gracias, lo voy a pensar. Adiós.
+PAUSE 6 The receptionist says goodbye in Spanish.
