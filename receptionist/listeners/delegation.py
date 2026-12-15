@@ -81,7 +81,18 @@ from receptionist.listeners import delays
 from receptionist.listeners.call_log import write_record
 from receptionist.listeners.transcript import read_transcript
 from receptionist.tool_text import MAX_CONTENT_CHARACTERS, result_text, split_content
-from receptionist.pending_writes import RUN, STORE, WAIT, PendingWrite, PendingWrites, confirmation_request, waiting_result
+from receptionist.pending_writes import (
+    CONFIRMATION_REQUIRED,
+    CONFIRMATION_STILL_REQUIRED,
+    RUN,
+    STORE,
+    WAIT,
+    PendingWrite,
+    PendingWrites,
+    confirmation_request,
+    same_details,
+    waiting_result,
+)
 from receptionist.tools import READ, Tool, ToolSet
 from receptionist.workflows import SelectedWorkflow, WorkflowSet
 
@@ -349,10 +360,30 @@ def _remember_tool_results(state: _CallState, tool_calls: Sequence[ToolCall], to
             state.tool_history.append({"tool": tool_call.name, "arguments": dict(tool_call.arguments), "result": tool_result.output})
 
 
+def _is_stored_write_result(entry: dict, stored: PendingWrite) -> bool:
+    """Return True when the history entry is a STORE or WAIT result of the stored write."""
+    result = entry.get("result")
+    return (
+        entry.get("tool") == stored.tool_name
+        and isinstance(result, dict)
+        and result.get("error_code") in (CONFIRMATION_REQUIRED, CONFIRMATION_STILL_REQUIRED)
+        and same_details(entry.get("arguments") or {}, stored.arguments)
+    )
+
+
 def _workflow_prompt(selected: SelectedWorkflow, state: _CallState) -> str:
+    """Return the workflow prompt with the notes.
+
+    While a write is pending, the earlier results leave out the STORE and WAIT results of the stored
+    write. PENDING_NOTE states the stored write. With both texts in one prompt, the OpenAI backend model
+    answered in 7 to 12 seconds. Without one of the two texts, the same request took 1 to 2 seconds.
+    """
     parts = [selected.prompt, SWITCH_NOTE.format(names=", ".join(workflow_set.names()), current=selected.name)]
-    if state.tool_history:
-        parts.append(EARLIER_RESULTS_NOTE.format(results=earlier_results_text(state.tool_history)))
+    history = state.tool_history
+    if state.pending.current is not None:
+        history = [entry for entry in history if not _is_stored_write_result(entry, state.pending.current)]
+    if history:
+        parts.append(EARLIER_RESULTS_NOTE.format(results=earlier_results_text(history)))
     stored = state.pending.current
     if stored is not None:
         arguments = json.dumps(stored.arguments, sort_keys=True)

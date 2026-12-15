@@ -1129,3 +1129,42 @@ async def test_a_slow_backend_request_sent_twice_runs_each_tool_once(monkeypatch
     [backend_record] = [r for r in records if r["record"] == "delegation_backend"]
     assert (backend_record["requests_sent"], backend_record["answer_from"]) == (2, 2)
     assert backend_record["provider_latency_ms"] == 200.0
+
+
+# ---------------------------------------------------------------- the earlier results while a write is pending
+
+
+async def test_a_pending_write_leaves_the_stored_write_result_out_of_the_earlier_results(backend):
+    """OpenAI answered slowly when the prompt had the stored write result and the pending note together."""
+    call = make_call()
+    await start(call)
+    await first_booking_request(call, backend)
+    backend.add(say("Shall I book the visit?"))
+    await feed(call, receptionist(READING), caller(" Hmm."), delegation_created("item_2"))
+    await settle(call)
+
+    prompt = backend.requests[-1]["prompt"]
+    assert "A write waits for the caller's yes" in prompt
+    assert CONFIRMATION_REQUIRED not in prompt
+    assert CONFIRMATION_STILL_REQUIRED not in prompt
+    # The other earlier results stay.
+    assert '"tool": "find_patient"' in prompt
+    assert '"tool": "list_open_slots"' in prompt
+
+
+async def test_after_the_write_ran_the_earlier_results_have_every_result(backend):
+    call = make_call()
+    await start(call)
+    await first_booking_request(call, backend)
+    await read_and_hear_yes(call)
+    backend.add(calls(("book_appointment", BOOKING)), say("You're booked."))
+    await feed(call, delegation_created("item_2"))
+    await settle(call)
+    backend.add(say("Anything else?"))
+    await feed(call, receptionist("You're booked."), caller(" Thanks."), delegation_created("item_3"))
+    await settle(call)
+
+    prompt = backend.requests[-1]["prompt"]
+    assert "A write waits for the caller's yes" not in prompt
+    assert CONFIRMATION_REQUIRED in prompt
+    assert '"tool": "book_appointment"' in prompt
