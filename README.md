@@ -52,3 +52,7 @@ GPT-Live waits about 1 second before each reply. The three tool times were measu
 
 - In 3 test runs, a backend request took 7 to 25 seconds at OpenAI with normal token counts.
 - The receptionist does not react to a long silence.
+
+## Session transcripts
+
+The folder `transcripts/` contains the transcripts of 10 coding agent sessions. `transcripts/README.md` describes each session.
