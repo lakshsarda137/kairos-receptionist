@@ -10,8 +10,8 @@ from typing import Any
 
 from receptionist.settings import PROJECT_FOLDER
 
+# The prompt files that every sector uses. The sector prompt files are in sectors/<sector>/prompts/.
 PROMPTS_FOLDER = PROJECT_FOLDER / "prompts"
-GREETING_FILE = PROJECT_FOLDER / "startup" / "greeting.md"
 
 # GPT-Live waits this many milliseconds after a delegation before GPT-Live requests a
 # spoken acknowledgment. The OpenAI documentation allows 0 to 800. 0 requests the
@@ -26,7 +26,7 @@ def read_instructions(prompts_dir: Path = PROMPTS_FOLDER) -> str:
     return "\n\n".join(part for part in parts if part)
 
 
-def read_greeting(greeting_file: Path = GREETING_FILE) -> str | None:
+def read_greeting(greeting_file: Path) -> str | None:
     path = Path(greeting_file)
     if not path.exists():
         return None
@@ -34,14 +34,26 @@ def read_greeting(greeting_file: Path = GREETING_FILE) -> str | None:
     return text or None
 
 
-def build_session_config(model: str, prompts_dir: Path = PROMPTS_FOLDER, greeting_file: Path = GREETING_FILE) -> dict:
-    """Return the "session" object for POST /v1/live/sessions."""
+def build_session_config(
+    model: str,
+    prompts_dir: Path = PROMPTS_FOLDER,
+    greeting_file: Path | None = None,
+    sector_instructions: str = "",
+) -> dict:
+    """Return the "session" object for POST /v1/live/sessions.
+
+    The instructions are the shared prompt files in prompts_dir, then sector_instructions.
+    sector_instructions is the text from Sector.instructions(): the sector prompt files and the emergency rules.
+    greeting_file is the greeting file of the sector. With no greeting file, the session has no startup message.
+    """
+    shared = read_instructions(prompts_dir)
+    instructions = "\n\n".join(part for part in (shared, sector_instructions.strip()) if part)
     config: dict[str, Any] = {
         "model": model,
-        "instructions": read_instructions(prompts_dir),
+        "instructions": instructions,
         "delegation": {"type": "client", "acknowledgement_delay_ms": ACKNOWLEDGEMENT_DELAY_MS},
     }
-    greeting = read_greeting(greeting_file)
+    greeting = read_greeting(greeting_file) if greeting_file is not None else None
     if greeting:
         # The OpenAI Sessions guide: "Add the message to session.input with role: "developer"
         # and one input_text content part."

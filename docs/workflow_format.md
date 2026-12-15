@@ -9,9 +9,8 @@ The tests for the code are in `tests/test_workflows.py`.
 
 ## Where the workflow files are
 
-The setting `WORKFLOW_FOLDER` in `.env` holds the path of the workflow folder.
-The default value of `WORKFLOW_FOLDER` is `placeholder/workflows`.
-A relative path starts at the project folder.
+The workflow folder is `sectors/<sector>/workflows/`. The setting `SECTOR` in `.env` names the sector.
+The default value of `SECTOR` is `dental`.
 
 The loader reads each file in the workflow folder whose name ends in `.toml`.
 The loader skips every other file and every subfolder.
@@ -35,12 +34,12 @@ The `prompt` field can span several lines. Write a multi-line prompt between thr
 The loader removes the spaces and line breaks at the start and the end of the prompt.
 The `tools` field can be an empty list (`tools = []`) when the workflow uses no tool.
 
-The tool names come from the tool adapter module. The setting `TOOL_ADAPTER` in `.env` names the tool adapter module.
+The tool names come from the tool adapter module of the sector, `sectors/<sector>/adapter.py`.
 See `receptionist/tools/loader.py` for the tool record format.
 
 ## Example file
 
-The file `placeholder/workflows/book_appointment.toml` could contain the following text.
+The file `sectors/dental/workflows/book_appointment.toml` could contain the following text.
 
 ```toml
 name = "book_appointment"

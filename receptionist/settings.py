@@ -22,6 +22,9 @@ BACKEND_PROVIDERS = ("openai", "bedrock")
 REASONING_EFFORTS = ("none", "minimal", "low", "medium", "high", "xhigh", "max")
 DEFAULT_REASONING_EFFORT = "none"
 
+# The sector when .env has no SECTOR value. receptionist/sector.py checks the name and the sector folder.
+DEFAULT_SECTOR = "dental"
+
 
 class MissingSettingError(Exception):
     """A required setting is missing or has a value that the code does not accept."""
@@ -37,10 +40,11 @@ class Settings:
     aws_region: str
     bedrock_backend_model: str
     openai_backend_model: str
-    tool_adapter: str
-    workflow_folder: str
     # The reasoning effort of each request to the OpenAI backend model. The Bedrock backend does not use the value.
     openai_reasoning_effort: str = DEFAULT_REASONING_EFFORT
+    # The name of the sector folder in sectors/. The sector folder sets the greeting, the sector prompts,
+    # the emergency rules, the tool adapter module and the workflow folder.
+    sector: str = DEFAULT_SECTOR
 
 
 def load_settings(env_file: Path, environ: Mapping[str, str] | None = None) -> Settings:
@@ -96,9 +100,8 @@ def load_settings(env_file: Path, environ: Mapping[str, str] | None = None) -> S
         aws_region=aws_region,
         bedrock_backend_model=bedrock_backend_model,
         openai_backend_model=openai_backend_model,
-        tool_adapter=read("TOOL_ADAPTER", "placeholder.adapter"),
-        workflow_folder=read("WORKFLOW_FOLDER", "placeholder/workflows"),
         openai_reasoning_effort=reasoning_effort,
+        sector=read("SECTOR", DEFAULT_SECTOR),
     )
 
 

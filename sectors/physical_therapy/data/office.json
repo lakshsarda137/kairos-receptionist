@@ -1,0 +1,63 @@
+{
+  "office_name": "Riverbend Physical Therapy",
+  "address": "455 Riverbend Avenue, Suite 110, Portland, OR 97214",
+  "phone": "(503) 555-0163",
+  "hours": [
+    {
+      "day": "Monday",
+      "open": "07:00",
+      "close": "19:00"
+    },
+    {
+      "day": "Tuesday",
+      "open": "07:00",
+      "close": "19:00"
+    },
+    {
+      "day": "Wednesday",
+      "open": "07:00",
+      "close": "19:00"
+    },
+    {
+      "day": "Thursday",
+      "open": "07:00",
+      "close": "19:00"
+    },
+    {
+      "day": "Friday",
+      "open": "07:00",
+      "close": "19:00"
+    },
+    {
+      "day": "Saturday",
+      "open": null,
+      "close": null
+    },
+    {
+      "day": "Sunday",
+      "open": null,
+      "close": null
+    }
+  ],
+  "prices": [
+    {
+      "service": "Initial evaluation (self-pay)",
+      "price_usd": 180
+    },
+    {
+      "service": "Follow-up therapy visit (self-pay)",
+      "price_usd": 120
+    },
+    {
+      "service": "Package of 8 follow-up visits (self-pay)",
+      "price_usd": 880
+    }
+  ],
+  "accepted_insurance": [
+    "Aetna",
+    "Blue Cross Blue Shield",
+    "Cigna",
+    "UnitedHealthcare",
+    "Medicare"
+  ]
+}

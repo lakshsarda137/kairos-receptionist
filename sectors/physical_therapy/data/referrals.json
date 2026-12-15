@@ -1,0 +1,5 @@
+[
+  {"referral_id": "referral-1", "patient_id": "patient-1", "referring_provider": "Dr. Helen Brooks, Cedar Hill Family Medicine", "reason": "Lower back pain", "visits_approved": 8, "expires_in_days": 90},
+  {"referral_id": "referral-2", "patient_id": "patient-2", "referring_provider": "Dr. Aaron Feld, Eastside Orthopedics", "reason": "Right shoulder after rotator cuff repair", "visits_approved": 12, "expires_in_days": 60},
+  {"referral_id": "referral-3", "patient_id": "patient-3", "referring_provider": "Dr. Helen Brooks, Cedar Hill Family Medicine", "reason": "Left ankle sprain", "visits_approved": 6, "expires_in_days": -12}
+]

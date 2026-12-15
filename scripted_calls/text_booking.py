@@ -5,8 +5,8 @@ Run from the project folder:
   uv run python scripted_calls/text_booking.py
 
 Each run sends real requests to the backend model in .env, so each run costs a little money.
-The run uses the tools of TOOL_ADAPTER in .env. The placeholder tools keep each booking in
-memory only, so the data files do not change.
+Run as a script, the test uses the dental sector, whatever the value of SECTOR in .env, because
+the steps name a dental patient. The dental tools keep each booking in memory only, so the data files do not change.
 
 The script plays the transcript of script 01 (scripted_calls/scripts/01_book_appointment.txt)
 turn by turn:
@@ -36,6 +36,14 @@ from pathlib import Path
 from types import SimpleNamespace
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
+
+if __name__ == "__main__":
+    # The delegation listener reads the workflows of current_sector() at import, so the sector is chosen first.
+    # scripted_calls/text_call.py imports this file for the shared code and chooses the sector itself.
+    from receptionist import sector as sector_module
+
+    _dental = sector_module.load_sector_at_start("dental")
+    sector_module.current_sector = lambda: _dental
 
 from receptionist.sideband import Call  # noqa: E402
 from receptionist.tools import load_tools  # noqa: E402

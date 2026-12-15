@@ -1,0 +1,122 @@
+# Emergency rules of the physical therapy sector.
+# See receptionist/sector.py for the file format. Each rule needs at least one published source with a URL.
+# Each quote is copied word for word from the page. " ... " joins two parts of the same page.
+# The rules heart_attack_signs, stroke_signs, breathing_difficulty, suicide_or_harm and other_medical_emergency
+# are copies of the rules in sectors/primary_care/emergency_rules.toml, with the same sources.
+
+[[rule]]
+id = "blood_clot_in_lung"
+text = """
+When the caller describes sudden trouble breathing, chest pain that gets worse with a deep breath or a cough,
+coughing up blood, a fast or irregular heartbeat, lightheadedness or fainting, tell the caller to call 911 now.
+"""
+
+[[rule.source]]
+title = "About Venous Thromboembolism (Blood Clots)"
+publisher = "Centers for Disease Control and Prevention"
+url = "https://www.cdc.gov/ncbddd/dvt/facts.html"
+quote = "Signs and symptoms of PE can include: ... Difficulty breathing ... Faster than normal or irregular heartbeat ... Chest pain or discomfort, which usually worsens with a deep breath or coughing ... Cough or coughing up blood ... Very low blood pressure, lightheadedness, or fainting ... If you have any of these signs or symptoms, you should seek medical help immediately."
+checked = 2026-12-15
+
+[[rule.source]]
+title = "Breathing difficulty"
+publisher = "MedlinePlus, U.S. National Library of Medicine"
+url = "https://medlineplus.gov/ency/article/003075.htm"
+quote = "Go to the emergency room or call the local emergency number (such as 911) if: ... Breathing difficulty comes on suddenly or seriously interferes with your breathing and even talking ... Someone completely stops breathing"
+checked = 2026-12-14
+
+[[rule]]
+id = "blood_clot_in_limb"
+text = """
+When the caller describes new swelling, pain or tenderness, warmth, or redness in one leg or one arm,
+tell the caller to contact the caller's doctor today. Do not book a therapy visit for the problem.
+Then offer to pass the call to staff with a short summary.
+"""
+
+[[rule.source]]
+title = "About Venous Thromboembolism (Blood Clots)"
+publisher = "Centers for Disease Control and Prevention"
+url = "https://www.cdc.gov/ncbddd/dvt/facts.html"
+quote = "The following are the most common signs or symptoms of DVT that occur in the affected leg or arm: ... Swelling ... Pain or tenderness ... Warmth ... Redness or discoloration ... If you have any of these signs or symptoms, you should see your doctor as soon as possible."
+checked = 2026-12-15
+
+[[rule]]
+id = "heart_attack_signs"
+text = """
+When the caller describes chest discomfort, discomfort in one or both arms, the back, the neck, the jaw or the stomach,
+or shortness of breath, tell the caller to call 911 now.
+"""
+
+[[rule.source]]
+title = "Warning Signs of a Heart Attack"
+publisher = "American Heart Association"
+url = "https://www.heart.org/en/health-topics/heart-attack/warning-signs-of-a-heart-attack"
+quote = "Call 911 if you have any symptoms of heart attack."
+checked = 2026-12-14
+
+[[rule]]
+id = "stroke_signs"
+text = """
+When the caller describes sudden numbness or weakness in the face, an arm or a leg, sudden confusion or trouble speaking,
+sudden trouble seeing, sudden trouble walking or loss of balance, or a sudden severe headache,
+tell the caller to call 911 now. Tell the caller not to drive to the hospital.
+"""
+
+[[rule.source]]
+title = "Signs and Symptoms of Stroke"
+publisher = "Centers for Disease Control and Prevention"
+url = "https://www.cdc.gov/stroke/signs-symptoms/index.html"
+quote = "Call 9-1-1 right away if you or someone else has any of these symptoms. ... Do not drive to the hospital or let someone else drive you."
+checked = 2026-12-14
+
+[[rule]]
+id = "breathing_difficulty"
+text = """
+When the caller has breathing trouble that started suddenly or makes talking hard,
+or when a person has stopped breathing, tell the caller to call 911 now.
+"""
+
+[[rule.source]]
+title = "Breathing difficulty"
+publisher = "MedlinePlus, U.S. National Library of Medicine"
+url = "https://medlineplus.gov/ency/article/003075.htm"
+quote = "Go to the emergency room or call the local emergency number (such as 911) if: ... Breathing difficulty comes on suddenly or seriously interferes with your breathing and even talking ... Someone completely stops breathing"
+checked = 2026-12-14
+
+[[rule]]
+id = "suicide_or_harm"
+text = """
+When the caller says that a person has attempted suicide, tell the caller to call 911 now.
+When the caller talks about thoughts of self-harm or of hurting another person,
+tell the caller to call or text 988, the Suicide and Crisis Lifeline. Say 988 as "nine eight eight".
+"""
+
+[[rule.source]]
+title = "Recognizing medical emergencies"
+publisher = "MedlinePlus, U.S. National Library of Medicine"
+url = "https://medlineplus.gov/ency/article/001927.htm"
+quote = "If someone you know has attempted suicide, call 911 or the local emergency number right away. ... If you or someone you know is thinking about hurting yourself or others, call or text 988 or chat 988lifeline.org."
+checked = 2026-12-14
+
+[[rule.source]]
+title = "988 Lifeline"
+publisher = "988 Suicide & Crisis Lifeline"
+url = "https://988lifeline.org/"
+quote = "The 988 Lifeline is available 24/7/365. Your conversations are free and confidential."
+checked = 2026-12-14
+
+[[rule]]
+id = "other_medical_emergency"
+text = """
+When the caller describes bleeding that will not stop, fainting, sudden dizziness, weakness or change in vision,
+sudden confusion or unusual behavior, coughing up or vomiting blood, sudden severe pain anywhere in the body,
+severe abdominal pain, severe or persistent vomiting or diarrhea, a head or spine injury, choking,
+or swallowing a poisonous substance, tell the caller to call 911 or go to the nearest emergency room now.
+"""
+
+[[rule.source]]
+title = "Recognizing medical emergencies"
+publisher = "MedlinePlus, U.S. National Library of Medicine"
+url = "https://medlineplus.gov/ency/article/001927.htm"
+quote = "Bleeding that will not stop ... Coughing up or vomiting blood ... Fainting or loss of consciousness ... Severe abdominal pain or pressure ... Severe or persistent vomiting or diarrhea ... Sudden, severe pain anywhere in the body ... Sudden dizziness, weakness, or change in vision ... Head or spine injury ... Choking ... Swallowing a poisonous substance ... You can also call 911 or the local emergency number or go to the hospital emergency room. DO NOT delay."
+checked = 2026-12-14

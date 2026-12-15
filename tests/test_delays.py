@@ -537,7 +537,7 @@ async def test_the_real_server_writes_one_log_file_with_events_and_delays(tmp_pa
     settings = Settings(
         openai_api_key="sk-test", live_model="gpt-live-1.1", backend_provider="openai", aws_profile="default",
         aws_region="", bedrock_backend_model="", openai_backend_model="gpt-6-luna",
-        tool_adapter="placeholder.adapter", workflow_folder="placeholder/workflows",
+        sector="dental",
     )
     app = create_app(
         settings, client=fake, listeners=list(modules.values()), prompts_dir=tmp_path,

@@ -95,8 +95,7 @@ def make_settings(provider: str = "openai") -> Settings:
         aws_region="us-west-2",
         bedrock_backend_model="openai.gpt-oss-120b-1:0",
         openai_backend_model="gpt-5-mini",
-        tool_adapter="placeholder.adapter",
-        workflow_folder="placeholder/workflows",
+        sector="dental",
     )
 
 

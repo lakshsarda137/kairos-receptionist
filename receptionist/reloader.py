@@ -31,7 +31,7 @@ from receptionist.settings import PROJECT_FOLDER
 log = logging.getLogger("receptionist.reloader")
 
 CHECK_SECONDS = 1.0
-WATCHED_FOLDERS = ("receptionist", "placeholder", "sectors", "prompts", "startup")
+WATCHED_FOLDERS = ("receptionist", "placeholder", "sectors", "prompts")
 WATCHED_FILES = (".env",)
 WATCHED_SUFFIXES = frozenset({".py", ".md", ".toml", ".json"})
 SKIPPED_FOLDER_NAMES = frozenset({"tests", "__pycache__"})

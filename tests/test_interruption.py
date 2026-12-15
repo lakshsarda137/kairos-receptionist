@@ -320,7 +320,7 @@ async def test_the_real_server_delivers_the_instruction_to_gpt_live(tmp_path):
     settings = Settings(
         openai_api_key="sk-test", live_model="gpt-live-1.1", backend_provider="openai", aws_profile="default",
         aws_region="", bedrock_backend_model="", openai_backend_model="gpt-6-luna",
-        tool_adapter="placeholder.adapter", workflow_folder="placeholder/workflows",
+        sector="dental",
     )
     listeners = load_listeners()
     assert "receptionist.listeners.interruption" in [module.__name__ for module in listeners]

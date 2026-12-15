@@ -4,8 +4,9 @@ Every other module gets tools from load_tools(). No other module imports a tool 
 
 Adapter contract
 ----------------
-The setting TOOL_ADAPTER in .env holds the import name of the tool adapter module,
-for example "placeholder.adapter" or "receptionist.tools.starter_adapter".
+The setting SECTOR in .env names the sector folder. The tool adapter module of the sector
+is sectors/<sector>/adapter.py, for example "sectors.dental.adapter" (see receptionist/sector.py).
+load_tools() also accepts any other import name, for example "placeholder.adapter".
 The tool adapter module must define a function with this signature:
 
     def get_tools() -> list[Tool]
@@ -45,14 +46,14 @@ import re
 from dataclasses import dataclass
 from typing import Any, Callable, Iterable, Iterator, Mapping
 
-from receptionist.settings import get_settings
+from receptionist import sector as sector_module
 
 READ = "read"
 WRITE = "write"
 ACCESS_LABELS = (READ, WRITE)
 
 ADAPTER_FUNCTION = "get_tools"
-SETTING_NAME = "TOOL_ADAPTER"
+SETTING_NAME = "SECTOR"
 NAME_PATTERN = re.compile(r"[a-zA-Z0-9_-]{1,64}")
 
 
@@ -61,7 +62,7 @@ class ToolDefinitionError(ValueError):
 
 
 class ToolLoadError(Exception):
-    """The tool adapter module named in TOOL_ADAPTER cannot be imported or does not follow the adapter contract."""
+    """The tool adapter module of the sector in SECTOR cannot be imported or does not follow the adapter contract."""
 
 
 class UnknownToolError(LookupError):
@@ -198,11 +199,11 @@ class ToolSet:
 def load_tools(module_name: str | None = None) -> ToolSet:
     """Import the tool adapter module and return the tools from the get_tools() function of the module.
 
-    module_name defaults to the setting TOOL_ADAPTER in .env.
+    module_name defaults to the tool adapter module of the sector in the setting SECTOR in .env.
     Raises ToolLoadError with the module name and the setting name when loading fails.
     """
     if module_name is None:
-        module_name = get_settings().tool_adapter
+        module_name = sector_module.current_sector().tool_adapter
     where = f"the tool adapter module '{module_name}' (setting {SETTING_NAME} in .env)"
 
     try:

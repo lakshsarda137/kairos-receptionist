@@ -107,6 +107,8 @@ class SavedCall:
     start_ms: float
     inputs: list[Input]
     delegations: dict[str, RecordedDelegation]
+    # The sector of the call. A call log from before the setting SECTOR has no sector. Those calls used the dental data.
+    sector: str = "dental"
 
 
 def _read_lines(path: Path) -> list[dict]:
@@ -152,6 +154,7 @@ def read_saved_call(path: str | Path) -> SavedCall:
     inputs: list[Input] = []
     delegations: dict[str, RecordedDelegation] = {}
     call_workflow: str | None = None
+    sector = "dental"
 
     def delegation_of(record: dict) -> RecordedDelegation | None:
         delegation_id = record.get("delegation_id")
@@ -166,6 +169,8 @@ def read_saved_call(path: str | Path) -> SavedCall:
         if kind == "call_start":
             session_id = str(record.get("session_id") or session_id)
             start_ms = float(record["server_time_ms"])
+            if isinstance(record.get("sector"), str) and record["sector"]:
+                sector = record["sector"]
         elif kind in INPUT_RECORDS:
             payload = record.get("event") if kind == "session_event" else record.get("measurement")
             if isinstance(payload, dict):
@@ -229,4 +234,6 @@ def read_saved_call(path: str | Path) -> SavedCall:
         _close_open_calls(delegation)
     if not inputs:
         raise SavedCallError(f"{path} has no session event and no audio measurement.")
-    return SavedCall(path=path, session_id=session_id, start_ms=start_ms, inputs=inputs, delegations=delegations)
+    return SavedCall(
+        path=path, session_id=session_id, start_ms=start_ms, inputs=inputs, delegations=delegations, sector=sector
+    )

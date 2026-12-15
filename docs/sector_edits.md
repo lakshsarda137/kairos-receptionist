@@ -1,8 +1,11 @@
 # Edits to existing files for the sector change
 
 The sector change adds the folder `sectors/`, the file `receptionist/sector.py` and the file `receptionist/tools/office_store.py`.
-No existing file was changed. The server still reads `prompts/`, `startup/greeting.md` and `placeholder/`.
-Each edit below waits for approval.
+Status on 2026-12-15: the edits below are made, except edit 10, edit 15 and edit 16.
+Edit 10 is not made: the folder `placeholder/` stays, because the starter repository will need the folder.
+The tests in `placeholder/tests/` pass. The setting `SECTOR` does not select `placeholder/`.
+Edits 15 and 16 change documents and scripts only, and wait for a decision.
+The sector `physical_therapy` was added after the list. See `sectors/physical_therapy/tools.py`.
 
 ## Code
 

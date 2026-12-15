@@ -41,10 +41,11 @@ import re
 import tomllib
 from dataclasses import dataclass
 from datetime import date as Date
+from functools import lru_cache
 from pathlib import Path
 from typing import Any
 
-from receptionist.settings import PROJECT_FOLDER
+from receptionist.settings import PROJECT_FOLDER, get_settings
 
 SECTORS_FOLDER = PROJECT_FOLDER / "sectors"
 SETTING_NAME = "SECTOR"
@@ -174,6 +175,21 @@ def load_sector_at_start(name: str, sectors_folder: Path = SECTORS_FOLDER) -> Se
         return load_sector(name, sectors_folder)
     except SectorError as error:
         raise SystemExit(f"Sector error: {error}") from None
+
+
+def current_sector() -> Sector:
+    """Return the Sector record of the sector in the setting SECTOR. A SectorError stops the program with a message.
+
+    load_tools(), load_workflows() and the server call current_sector(). A test or a script can replace
+    current_sector in this module with monkeypatch to choose a sector without a change to .env.
+    """
+    return _sector_by_name(get_settings().sector)
+
+
+@lru_cache(maxsize=None)
+def _sector_by_name(name: str) -> Sector:
+    """Return the Sector record of the named sector. The folder is checked once for each name."""
+    return load_sector_at_start(name)
 
 
 def read_emergency_rules(path: Path) -> tuple[EmergencyRule, ...]:

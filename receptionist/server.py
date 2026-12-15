@@ -27,7 +27,8 @@ from aiohttp import WSMsgType, web
 
 from receptionist.events import PageMessageError, call_listeners, parse_page_message
 from receptionist.listeners import load_listeners
-from receptionist.session import GREETING_FILE, PROMPTS_FOLDER, build_session_config, create_session
+from receptionist.sector import Sector, current_sector
+from receptionist.session import PROMPTS_FOLDER, build_session_config, create_session
 from receptionist.settings import PROJECT_FOLDER, Settings, get_settings
 from receptionist.sideband import Call, run_sideband
 
@@ -63,8 +64,9 @@ def create_app(
     *,
     client: Any = None,
     listeners: list[ModuleType] | None = None,
+    sector: Sector | None = None,
     prompts_dir: Path = PROMPTS_FOLDER,
-    greeting_file: Path = GREETING_FILE,
+    greeting_file: Path | None = None,
     web_dir: Path = WEB_FOLDER,
     max_call_seconds: float = MAX_CALL_SECONDS,
 ) -> web.Application:
@@ -72,6 +74,14 @@ def create_app(
         from openai import AsyncOpenAI
 
         client = AsyncOpenAI(api_key=settings.openai_api_key)
+    # The sector is read before load_listeners(). The delegation listener reads the workflows of the sector
+    # when load_listeners() imports the listener, so a wrong SECTOR value stops the server with "Sector error:" first.
+    if sector is None:
+        sector = current_sector()
+    if greeting_file is None:
+        greeting_file = sector.greeting_file
+    sector_instructions = sector.instructions()
+    log.info("Sector: %s (%s)", sector.name, sector.folder)
     if listeners is None:
         listeners = load_listeners()
 
@@ -121,7 +131,7 @@ def create_app(
         if not isinstance(offer, str) or not offer.strip():
             return _error(400, "The body needs an 'sdp' text value.")
 
-        session_config = build_session_config(settings.live_model, prompts_dir, greeting_file)
+        session_config = build_session_config(settings.live_model, prompts_dir, greeting_file, sector_instructions)
         try:
             session_id, answer_sdp = await create_session(client, session_config, offer)
         except Exception as error:

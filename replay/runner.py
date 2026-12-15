@@ -46,6 +46,7 @@ from typing import Any
 
 from receptionist import backend as backend_module
 from receptionist import clock
+from receptionist import sector as sector_module
 from receptionist import settings as settings_module
 from receptionist.events import call_listeners
 from receptionist.listeners import load_listeners
@@ -262,7 +263,7 @@ async def replay_call(
         if not os.environ.get("OPENAI_API_KEY"):
             changes.set_item(os.environ, "OPENAI_API_KEY", PLACEHOLDER_KEY)
         settings_module.get_settings.cache_clear()
-        settings = settings_module.get_settings()
+        settings_module.get_settings()
 
         start_time = datetime.fromtimestamp(saved.start_ms / 1000.0)
         changes.set_attribute(clock, "now", lambda: start_time)
@@ -271,7 +272,11 @@ async def replay_call(
             changes.set_item(backend_module.PROVIDER_MODULES, provider, ("replay.fakes", "ReplayBackendClient"))
         changes.set_attribute(fakes, "active_script", script)
 
-        adapter = importlib.import_module(settings.tool_adapter)
+        # The replay uses the sector of the saved call, so a saved dental call replays with the dental tools
+        # when SECTOR in .env names another sector.
+        sector = sector_module.load_sector_at_start(saved.sector)
+        changes.set_attribute(sector_module, "current_sector", lambda: sector)
+        adapter = importlib.import_module(sector.tool_adapter)
         original_get_tools = adapter.get_tools
         _reset_tool_data(list(original_get_tools()))
         changes.set_attribute(adapter, "get_tools", lambda: [recorder.wrap(tool) for tool in original_get_tools()])

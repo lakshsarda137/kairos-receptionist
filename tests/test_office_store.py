@@ -15,9 +15,14 @@ from receptionist.tools import WRITE
 from receptionist.tools.office_store import OfficeStore, office_tools
 from receptionist.tools.slots import build_slots
 from sectors.dental import tools as dental_tools
+from sectors.physical_therapy import tools as physical_therapy_tools
 from sectors.primary_care import tools as primary_care_tools
 
-STORES = {"dental": dental_tools.STORE, "primary_care": primary_care_tools.STORE}
+STORES = {
+    "dental": dental_tools.STORE,
+    "physical_therapy": physical_therapy_tools.STORE,
+    "primary_care": primary_care_tools.STORE,
+}
 
 # 2026-12-14 is a Monday. The fixture sets the clock to this time before the stores load the sample data.
 NOW = datetime(2026, 12, 14, 7, 0)

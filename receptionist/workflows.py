@@ -6,7 +6,8 @@ for each backend request. See docs/workflow_format.md for the file format.
 Workflow file format
 --------------------
 Each workflow is one TOML file with the extension ".toml" in the workflow folder.
-The setting WORKFLOW_FOLDER in .env holds the folder path. A relative path starts at the project folder.
+The default folder is sectors/<sector>/workflows/. The setting SECTOR in .env names the sector.
+A relative folder path starts at the project folder.
 Each workflow file has exactly three fields:
 
 - name: the workflow name. 1 to 64 characters. The allowed characters are letters, digits, "_" and "-".
@@ -31,14 +32,15 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Iterable, Iterator
 
-from receptionist.settings import PROJECT_FOLDER, get_settings
+from receptionist import sector as sector_module
+from receptionist.settings import PROJECT_FOLDER
 from receptionist.tools import ToolSet, load_tools
 from receptionist.tools.loader import NAME_PATTERN
 
 FILE_EXTENSION = ".toml"
 FIELDS = ("name", "prompt", "tools")
 MAX_PROMPT_CHARACTERS = 2000
-SETTING_NAME = "WORKFLOW_FOLDER"
+SETTING_NAME = "SECTOR"
 
 
 class WorkflowError(Exception):
@@ -166,12 +168,13 @@ def read_workflow_file(path: Path) -> Workflow:
 def load_workflows(folder: str | Path | None = None, tools: ToolSet | None = None) -> WorkflowSet:
     """Read every workflow file in the folder and return the workflows.
 
-    folder defaults to the setting WORKFLOW_FOLDER in .env. A relative path starts at the project folder.
+    folder defaults to the workflow folder of the sector in the setting SECTOR in .env.
+    A relative path starts at the project folder.
     tools defaults to the ToolSet from load_tools().
     Raises WorkflowError with the folder path or the file path when loading fails.
     """
     if folder is None:
-        folder = get_settings().workflow_folder
+        folder = sector_module.current_sector().workflow_folder
     folder = Path(folder)
     if not folder.is_absolute():
         folder = PROJECT_FOLDER / folder
@@ -182,7 +185,7 @@ def load_workflows(folder: str | Path | None = None, tools: ToolSet | None = Non
         )
     if not folder.is_dir():
         raise WorkflowError(
-            f"The workflow folder {folder} is a file. {SETTING_NAME} in .env must name a folder."
+            f"The workflow folder {folder} is a file. Check the value of {SETTING_NAME} in .env."
         )
 
     paths = sorted(path for path in folder.iterdir() if path.suffix == FILE_EXTENSION and path.is_file())

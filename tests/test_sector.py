@@ -20,7 +20,7 @@ from receptionist.sector import (
 from receptionist.tools import load_tools
 from receptionist.workflows import load_workflows
 
-SECTOR_NAMES = ["dental", "primary_care"]
+SECTOR_NAMES = ["dental", "physical_therapy", "primary_care"]
 
 ONE_RULE = '''
 [[rule]]
@@ -200,3 +200,66 @@ def test_a_file_with_no_rule_is_rejected(tmp_path):
     path = write_rules(tmp_path, "")
     with pytest.raises(SectorError):
         read_emergency_rules(path)
+
+
+# The setting SECTOR selects the sector for the server, the tools and the workflows.
+
+
+def test_current_sector_reads_the_sector_setting(monkeypatch, real_current_sector):
+    from types import SimpleNamespace
+
+    from receptionist import sector as sector_module
+
+    monkeypatch.setattr(sector_module, "get_settings", lambda: SimpleNamespace(sector="primary_care"))
+    assert real_current_sector().name == "primary_care"
+
+
+def test_an_unknown_sector_setting_stops_the_program_with_the_known_sectors(monkeypatch, real_current_sector):
+    from types import SimpleNamespace
+
+    from receptionist import sector as sector_module
+
+    monkeypatch.setattr(sector_module, "get_settings", lambda: SimpleNamespace(sector="dentl"))
+    with pytest.raises(SystemExit) as stop:
+        real_current_sector()
+    assert str(stop.value).startswith("Sector error:")
+    assert "dental" in str(stop.value) and "primary_care" in str(stop.value)
+
+
+@pytest.mark.parametrize("name", SECTOR_NAMES)
+def test_load_tools_and_load_workflows_use_the_current_sector(name, monkeypatch):
+    from receptionist import sector as sector_module
+
+    sector = load_sector(name)
+    monkeypatch.setattr(sector_module, "current_sector", lambda: sector)
+    workflows = load_workflows()
+    assert sorted(workflows.names()) == sorted(path.stem for path in sector.workflow_folder.glob("*.toml"))
+    assert load_tools().names() == load_tools(sector.tool_adapter).names()
+
+
+@pytest.mark.parametrize("name", SECTOR_NAMES)
+def test_no_sector_tool_has_the_name_of_the_workflow_selection_tool(name):
+    from receptionist.listeners.delegation import SELECTION_TOOL_NAME
+
+    assert SELECTION_TOOL_NAME not in load_tools(load_sector(name).tool_adapter).names()
+
+
+def test_the_session_config_has_the_greeting_and_the_prompts_of_the_sector():
+    from receptionist.session import build_session_config
+
+    dental = load_sector("dental")
+    primary_care = load_sector("primary_care")
+    dental_config = build_session_config("gpt-live-1.1", greeting_file=dental.greeting_file, sector_instructions=dental.instructions())
+    care_config = build_session_config(
+        "gpt-live-1.1", greeting_file=primary_care.greeting_file, sector_instructions=primary_care.instructions()
+    )
+    care_greeting = care_config["input"][0]["content"][0]["text"]
+    assert "family medicine practice" in care_greeting
+    assert "dental" not in care_greeting.lower()
+    assert "dental office" in dental_config["input"][0]["content"][0]["text"]
+    # The shared rules, then the sector prompts, then the sector emergency rules.
+    assert "# Conversation rules" in care_config["instructions"]
+    assert "family medicine practice" in care_config["instructions"]
+    assert "dental" not in care_config["instructions"].lower()
+    assert "dentist" not in care_config["instructions"].lower()
+    assert care_config["instructions"].rstrip().endswith(primary_care.instructions().split(EMERGENCY_HEADING)[1].rstrip())

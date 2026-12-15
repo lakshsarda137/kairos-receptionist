@@ -5,11 +5,12 @@ records each request. FakeConnection replaces the sideband connection and record
 message to GPT-Live. The block_network fixture refuses every network connection to a
 computer other than this one, so no test can send a request to OpenAI or to Amazon Bedrock.
 
-The placeholder tools run for real. The fresh_placeholder_data fixture reloads the
-placeholder sample data before each test and after each test.
+The dental sector tools run for real. The fresh_dental_data fixture reloads the
+dental sample data before each test and after each test.
 """
 
 import asyncio
+import dataclasses
 import importlib
 import itertools
 import json
@@ -22,8 +23,9 @@ from types import SimpleNamespace
 
 import pytest
 
-from placeholder import tools as placeholder_tools
+from sectors.dental import tools as dental_tools
 from receptionist import clock
+from receptionist import sector as sector_module
 from receptionist import workflows as workflows_module
 from receptionist.backend import BackendResult, ToolCall
 from receptionist.events import call_listeners, speech_edge
@@ -42,11 +44,11 @@ delays = importlib.import_module("receptionist.listeners.delays")
 call_log = importlib.import_module("receptionist.listeners.call_log")
 
 LOCAL_HOSTS = {"127.0.0.1", "::1", "localhost"}
-DATA_FOLDER = Path(placeholder_tools.DATA_FOLDER)
+DATA_FOLDER = Path(dental_tools.DATA_FOLDER)
 SELECT = delegation.SELECTION_TOOL_NAME
 # The delegation ID of the example event in the OpenAI Delegation guide (docs/api_notes.md, question 3).
 DOCUMENTED_ID = "item_9tA2bF3h7K9m2P5q8R1s4"
-# 2026-12-14 is a Monday. The fixture sets the clock to this time before the placeholder tools load the sample data.
+# 2026-12-14 is a Monday. The fixture sets the clock to this time before the dental tools load the sample data.
 NOW = datetime(2026, 12, 14, 7, 0)
 
 
@@ -75,12 +77,12 @@ def block_network(monkeypatch):
 
 
 @pytest.fixture(autouse=True)
-def fresh_placeholder_data(monkeypatch):
-    """Set the clock to NOW. Reload the placeholder sample data before each test and after each test."""
+def fresh_dental_data(monkeypatch):
+    """Set the clock to NOW. Reload the dental sample data before each test and after each test."""
     monkeypatch.setattr(clock, "now", lambda: NOW)
-    placeholder_tools.reset()
+    dental_tools.STORE.reset()
     yield
-    placeholder_tools.reset()
+    dental_tools.STORE.reset()
 
 
 @pytest.fixture(autouse=True)
@@ -122,7 +124,7 @@ BOOKING = {"patient_id": PATIENT["patient_id"], "slot_id": FIRST_SLOT, "reason":
 
 
 def slot_is_open(slot_id):
-    return slot_id in [slot["slot_id"] for slot in placeholder_tools.list_open_slots()["slots"]]
+    return slot_id in [slot["slot_id"] for slot in dental_tools.STORE.list_open_slots()["slots"]]
 
 
 # ---------------------------------------------------------------- fakes
@@ -353,7 +355,7 @@ async def test_create_patient_does_not_run_at_the_first_request_and_runs_after_a
 
     stored = backend.results_of("create_patient")
     assert len(stored) == 1 and stored[0]["error_code"] == CONFIRMATION_REQUIRED
-    assert placeholder_tools.find_patient("Ana Testcaller")["error_code"] == "unknown_patient"
+    assert dental_tools.STORE.find_patient("Ana Testcaller")["error_code"] == "unknown_patient"
     assert delegation.pending_write(call).tool_name == "create_patient"
 
     await feed(call, receptionist(NEW_PATIENT_READING), caller("Yes, that's right."))
@@ -363,7 +365,7 @@ async def test_create_patient_does_not_run_at_the_first_request_and_runs_after_a
 
     created = backend.results_of("create_patient")[-1]
     assert created["ok"] is True
-    found = placeholder_tools.find_patient("Ana Testcaller")
+    found = dental_tools.STORE.find_patient("Ana Testcaller")
     assert [match["patient_id"] for match in found["patients"]] == [created["patient"]["patient_id"]]
     assert delegation.pending_write(call) is None
 
@@ -774,12 +776,17 @@ async def test_a_repeated_delegation_event_starts_no_second_run(backend):
 # ---------------------------------------------------------------- workflow loading at server start
 
 
-def make_settings(workflow_folder="placeholder/workflows"):
+def make_settings():
     return Settings(
         openai_api_key="sk-test", live_model="gpt-live-1.1", backend_provider="openai", aws_profile="default",
-        aws_region="", bedrock_backend_model="", openai_backend_model="gpt-6-luna",
-        tool_adapter="placeholder.adapter", workflow_folder=str(workflow_folder),
+        aws_region="", bedrock_backend_model="", openai_backend_model="gpt-6-luna", sector="dental",
     )
+
+
+def use_workflow_folder(monkeypatch, folder):
+    """Make current_sector() return the dental sector with another workflow folder."""
+    sector = dataclasses.replace(sector_module.load_sector("dental"), workflow_folder=folder)
+    monkeypatch.setattr(sector_module, "current_sector", lambda: sector)
 
 
 def test_loading_the_listener_module_calls_load_workflows_at_start(monkeypatch):
@@ -799,9 +806,9 @@ def test_loading_the_listener_module_calls_load_workflows_at_start(monkeypatch):
 
 def test_a_missing_workflow_folder_stops_the_server_at_start(tmp_path, monkeypatch):
     missing = tmp_path / "missing_workflows"
-    monkeypatch.setattr(workflows_module, "get_settings", lambda: make_settings(missing))
+    use_workflow_folder(monkeypatch, missing)
     with pytest.raises(SystemExit) as stop:
-        create_app(make_settings(missing), client=SimpleNamespace(), prompts_dir=tmp_path, greeting_file=tmp_path / "none.md", web_dir=tmp_path)
+        create_app(make_settings(), client=SimpleNamespace(), prompts_dir=tmp_path, greeting_file=tmp_path / "none.md", web_dir=tmp_path)
     message = str(stop.value)
     assert message.startswith("Workflow error:")
     assert str(missing) in message
@@ -811,9 +818,9 @@ def test_a_bad_workflow_file_stops_the_server_at_start(tmp_path, monkeypatch):
     folder = tmp_path / "workflows"
     folder.mkdir()
     (folder / "fax.toml").write_text('name = "fax"\nprompt = "Send a fax."\ntools = ["send_fax"]\n', encoding="utf-8")
-    monkeypatch.setattr(workflows_module, "get_settings", lambda: make_settings(folder))
+    use_workflow_folder(monkeypatch, folder)
     with pytest.raises(SystemExit) as stop:
-        create_app(make_settings(folder), client=SimpleNamespace(), prompts_dir=tmp_path, greeting_file=tmp_path / "none.md", web_dir=tmp_path)
+        create_app(make_settings(), client=SimpleNamespace(), prompts_dir=tmp_path, greeting_file=tmp_path / "none.md", web_dir=tmp_path)
     message = str(stop.value)
     assert message.startswith("Workflow error:")
     assert str(folder / "fax.toml") in message and "send_fax" in message
@@ -825,7 +832,7 @@ def test_a_bad_workflow_file_stops_the_server_at_start(tmp_path, monkeypatch):
 async def test_a_booking_call_through_the_server_listeners_logs_the_delegation_event_and_a_tool_delay(tmp_path):
     """The listeners from load_listeners() get the events in the shape of the OpenAI documentation.
 
-    The caller books an appointment with the placeholder tools. The write runs only after the caller's yes.
+    The caller books an appointment with the dental tools. The write runs only after the caller's yes.
     The log file has the session.delegation.created events and the tool delay of the booking turn.
     """
     modules = {module.__name__.rsplit(".", 1)[-1]: module for module in load_listeners()}

@@ -172,8 +172,7 @@ def make_settings():
         aws_region="us-east-1",
         bedrock_backend_model="",
         openai_backend_model="gpt-6-luna",
-        tool_adapter="placeholder.adapter",
-        workflow_folder="placeholder/workflows",
+        sector="dental",
     )
 
 

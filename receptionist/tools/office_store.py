@@ -360,6 +360,45 @@ class OfficeStore:
             state["appointments"].append(appointment)
             return {"ok": True, "appointment": copy.deepcopy(self._appointment_result(state, appointment))}
 
+    def book_appointments(self, patient_id: str, slot_ids: list[str], reason: str | None = None) -> dict[str, Any]:
+        """Book several open slots for one patient and return the new appointments, in order of start time.
+
+        The function books every slot or no slot. When one slot is not open, the function books nothing
+        and returns the error of that slot. A sector tool calls book_appointments() after the sector checks.
+        """
+        if not isinstance(slot_ids, list) or not slot_ids or not all(isinstance(slot_id, str) for slot_id in slot_ids):
+            return error_result("invalid_argument", "slot_ids must be a list of slot IDs from the tool results.")
+        if len(set(slot_ids)) != len(slot_ids):
+            return error_result("invalid_argument", "slot_ids names one slot twice. Give each slot ID once.")
+        with self.lock:
+            state = self.store()
+            if not self.patient_exists(state, patient_id):
+                return self.unknown_patient_id(patient_id)
+            slots = []
+            for slot_id in slot_ids:
+                slot, error = self._check_open_slot(state, slot_id)
+                if error:
+                    error["error"] = "No visit was booked. " + error["error"]
+                    return error
+                slots.append(slot)
+            existing_ids = {appointment["appointment_id"] for appointment in state["appointments"]}
+            number = state["next_appointment_number"]
+            booked = []
+            for slot in sorted(slots, key=lambda item: item["start"]):
+                while f"appointment-{number}" in existing_ids:
+                    number += 1
+                appointment = {
+                    "appointment_id": f"appointment-{number}",
+                    "patient_id": patient_id,
+                    "slot_id": slot["slot_id"],
+                    "reason": clean_text(reason),
+                }
+                existing_ids.add(appointment["appointment_id"])
+                state["appointments"].append(appointment)
+                booked.append(appointment)
+            state["next_appointment_number"] = number + 1
+            return {"ok": True, "appointments": copy.deepcopy([self._appointment_result(state, item) for item in booked])}
+
     def reschedule_appointment(self, appointment_id: str, new_slot_id: str) -> dict[str, Any]:
         """Move an appointment to an open slot. The previous slot of the appointment becomes open."""
         with self.lock:

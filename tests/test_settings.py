@@ -14,8 +14,7 @@ AWS_REGION=eu-west-1
 BEDROCK_BACKEND_MODEL=openai.gpt-oss-120b-1:0
 OPENAI_BACKEND_MODEL=gpt-6-luna
 OPENAI_REASONING_EFFORT=low
-TOOL_ADAPTER=placeholder.adapter
-WORKFLOW_FOLDER=placeholder/workflows
+SECTOR=primary_care
 """
 
 
@@ -35,9 +34,8 @@ def test_reads_every_setting(tmp_path):
         aws_region="eu-west-1",
         bedrock_backend_model="openai.gpt-oss-120b-1:0",
         openai_backend_model="gpt-6-luna",
-        tool_adapter="placeholder.adapter",
-        workflow_folder="placeholder/workflows",
         openai_reasoning_effort="low",
+        sector="primary_care",
     )
 
 
@@ -45,8 +43,7 @@ def test_optional_settings_use_defaults(tmp_path):
     result = load_settings(write_env(tmp_path, "OPENAI_API_KEY=sk-test\nOPENAI_BACKEND_MODEL=gpt-6-luna\n"), environ={})
     assert result.live_model == "gpt-live-1.1"
     assert result.backend_provider == "openai"
-    assert result.tool_adapter == "placeholder.adapter"
-    assert result.workflow_folder == "placeholder/workflows"
+    assert result.sector == "dental"
     assert result.openai_reasoning_effort == "none"
 
 
@@ -67,7 +64,7 @@ def test_settings_without_a_reasoning_effort_use_none():
     result = Settings(
         openai_api_key="sk-test", live_model="gpt-live-1.1", backend_provider="openai", aws_profile="default",
         aws_region="", bedrock_backend_model="", openai_backend_model="gpt-6-luna",
-        tool_adapter="placeholder.adapter", workflow_folder="placeholder/workflows",
+        sector="dental",
     )
     assert result.openai_reasoning_effort == "none"
 

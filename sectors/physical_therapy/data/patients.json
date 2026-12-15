@@ -1,0 +1,6 @@
+[
+  {"patient_id": "patient-1", "first_name": "Daniel", "last_name": "Okoye", "date_of_birth": "1984-05-11", "phone": "(503) 555-0311"},
+  {"patient_id": "patient-2", "first_name": "Linda", "last_name": "Park", "date_of_birth": "1962-09-30", "phone": "(503) 555-0312"},
+  {"patient_id": "patient-3", "first_name": "Tomas", "last_name": "Rivera", "date_of_birth": "1995-02-17", "phone": "(503) 555-0313"},
+  {"patient_id": "patient-4", "first_name": "Grace", "last_name": "Holloway", "date_of_birth": "1977-12-03", "phone": "(503) 555-0314"}
+]

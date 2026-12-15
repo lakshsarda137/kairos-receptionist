@@ -12,7 +12,9 @@ import threading
 
 import pytest
 
-from receptionist import settings as settings_module
+from types import SimpleNamespace
+
+from receptionist import sector as sector_module
 from receptionist.tools import (
     READ,
     WRITE,
@@ -173,14 +175,14 @@ def test_missing_adapter_module_names_the_module_and_the_setting(adapter_folder)
     with pytest.raises(ToolLoadError) as error:
         load_tools("no_such_adapter_module")
     assert "no_such_adapter_module" in str(error.value)
-    assert "TOOL_ADAPTER" in str(error.value)
+    assert "SECTOR" in str(error.value)
 
 
 def test_missing_package_of_adapter_module_names_the_module(adapter_folder):
     with pytest.raises(ToolLoadError) as error:
         load_tools("no_such_package.adapter")
     assert "no_such_package.adapter" in str(error.value)
-    assert "TOOL_ADAPTER" in str(error.value)
+    assert "SECTOR" in str(error.value)
 
 
 def test_import_error_inside_adapter_names_the_module_and_the_cause(adapter_folder):
@@ -197,7 +199,7 @@ def test_adapter_without_get_tools_names_the_module_and_the_setting(adapter_fold
         load_tools(module_name)
     assert module_name in str(error.value)
     assert "get_tools" in str(error.value)
-    assert "TOOL_ADAPTER" in str(error.value)
+    assert "SECTOR" in str(error.value)
 
 
 def test_duplicate_tool_name_stops_loading_and_names_the_tool(adapter_folder):
@@ -251,12 +253,9 @@ def test_adapter_with_no_tools_stops_loading(adapter_folder):
     assert module_name in str(error.value)
 
 
-def test_load_tools_reads_the_module_name_from_the_settings(adapter_folder, monkeypatch, tmp_path):
+def test_load_tools_reads_the_module_name_from_the_sector(adapter_folder, monkeypatch):
     module_name = adapter_folder("adapter_from_settings", TWO_TOOL_ADAPTER)
-    env = {"OPENAI_API_KEY": "sk-test", "OPENAI_BACKEND_MODEL": "test-model", "TOOL_ADAPTER": module_name}
-    # The .env file does not exist, so load_settings reads only the env dictionary.
-    test_settings = settings_module.load_settings(tmp_path / "missing.env", environ=env)
-    monkeypatch.setattr("receptionist.tools.loader.get_settings", lambda: test_settings)
+    monkeypatch.setattr(sector_module, "current_sector", lambda: SimpleNamespace(tool_adapter=module_name))
 
     tools = load_tools()
 

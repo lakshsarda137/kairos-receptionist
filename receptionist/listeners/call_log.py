@@ -30,7 +30,7 @@ import time
 from datetime import datetime
 from pathlib import Path
 
-from receptionist.settings import PROJECT_FOLDER
+from receptionist.settings import PROJECT_FOLDER, get_settings
 
 log = logging.getLogger(__name__)
 
@@ -93,8 +93,21 @@ async def on_call_start(call) -> None:
         log.error("Call %s: the log file %s could not be created: %s", call.session_id, path, type(error).__name__)
         return
     setattr(call, PATH_ATTRIBUTE, path)
-    write_record(call, "call_start", session_id=call.session_id, created_at_ms=getattr(call, "created_at_ms", None))
+    write_record(
+        call, "call_start", session_id=call.session_id, created_at_ms=getattr(call, "created_at_ms", None), sector=_sector_name()
+    )
     log.info("Call %s: writing the call log to %s", call.session_id, path)
+
+
+def _sector_name() -> str | None:
+    """Return the value of the setting SECTOR. The replay reads the value to load the tools of the same sector.
+
+    Return None when the settings cannot be read, so a settings error does not stop the call log.
+    """
+    try:
+        return get_settings().sector
+    except SystemExit:
+        return None
 
 
 async def on_session_event(call, event: dict) -> None:

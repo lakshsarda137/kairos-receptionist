@@ -11,6 +11,7 @@ from types import SimpleNamespace
 
 import pytest
 
+from receptionist import sector as sector_module
 from receptionist import workflows as workflows_module
 from receptionist.settings import PROJECT_FOLDER
 from receptionist.tools import READ, WRITE, Tool, ToolSet
@@ -170,18 +171,14 @@ def test_read_workflow_file_returns_the_three_fields(workflow_folder):
 # Default folder and default tools
 
 
-def test_default_folder_comes_from_the_workflow_folder_setting(workflow_folder, monkeypatch):
-    monkeypatch.setattr(
-        workflows_module, "get_settings", lambda: SimpleNamespace(workflow_folder=str(workflow_folder))
-    )
+def test_default_folder_comes_from_the_sector(workflow_folder, monkeypatch):
+    monkeypatch.setattr(sector_module, "current_sector", lambda: SimpleNamespace(workflow_folder=workflow_folder))
     workflows = load_workflows(tools=TEST_TOOLS)
     assert workflows.names() == ["book_appointment", "office_questions"]
 
 
 def test_a_relative_folder_is_read_from_the_project_folder(monkeypatch):
-    monkeypatch.setattr(
-        workflows_module, "get_settings", lambda: SimpleNamespace(workflow_folder="no_such_folder_for_tests")
-    )
+    monkeypatch.setattr(sector_module, "current_sector", lambda: SimpleNamespace(workflow_folder="no_such_folder_for_tests"))
     with pytest.raises(WorkflowError) as caught:
         load_workflows(tools=TEST_TOOLS)
     assert str(PROJECT_FOLDER / "no_such_folder_for_tests") in str(caught.value)
@@ -245,7 +242,7 @@ def test_missing_folder_raises_an_error_that_names_the_folder(tmp_path):
     with pytest.raises(WorkflowError) as caught:
         load_workflows(folder, TEST_TOOLS)
     assert str(folder) in str(caught.value)
-    assert "WORKFLOW_FOLDER" in str(caught.value)
+    assert "SECTOR" in str(caught.value)
 
 
 def test_a_file_in_place_of_the_folder_raises_an_error(tmp_path):
