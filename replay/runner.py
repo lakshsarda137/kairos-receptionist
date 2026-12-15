@@ -11,13 +11,17 @@ replay_call(path) does these steps:
    order. The waits between two inputs are the saved waits divided by `speed`, and at most
    `max_gap_seconds`. The replay changes the page time of each audio measurement by the same rule,
    so the measurement times agree with the clock of the replay.
+   The replay backend model returns a saved response only after the replay has sent every input
+   that the saved call got before the response. Before the replay sends the next input, the replay
+   waits until each delegation with a returned response has reached the next backend request or
+   the end. Each tool call then comes after the same inputs as in the saved call.
 6. Before session.closed, wait until every delegation has a result or `result_timeout_seconds` pass.
 7. Compare the tool calls and the tool delays with the saved call. The reply text is not compared.
 
 Tool delay in the replay: the time from the moment the replay sends session.delegation.created to
 the first session.commentary.append message with the same delegation ID. The replay backend model
-answers at once, so the replay tool delay has no model delay. The replay tool delay is therefore
-shorter than the saved tool delay, which includes the time of each backend request.
+answers when the replay reaches the saved time of the response, and the waits between inputs are
+shorter than the saved waits. The replay tool delay is therefore shorter than the saved tool delay.
 
 The replay writes the call log of the replay into a separate folder, never into the folder of saved calls.
 """
@@ -29,6 +33,7 @@ import bisect
 import copy
 import importlib
 import logging
+import math
 import os
 import sys
 import tempfile
@@ -53,6 +58,8 @@ log = logging.getLogger(__name__)
 DEFAULT_SPEED = 10.0
 DEFAULT_MAX_GAP_SECONDS = 0.5
 DEFAULT_RESULT_TIMEOUT_SECONDS = 10.0
+# The longest wait for the delegations with a returned response before the replay sends the next input.
+BUSY_TIMEOUT_SECONDS = 2.0
 
 # A replay tool run may take this many milliseconds more than the saved run of the same tool.
 TOOL_ALLOWANCE_MS = 100.0
@@ -302,6 +309,17 @@ async def _run(
     tasks_before = asyncio.all_tasks()
     created_at: dict[str, float] = {}
 
+    async def wait_until_released_work_stops() -> None:
+        # Each delegation task with a returned response runs the tool calls before the next input.
+        deadline = time.monotonic() + BUSY_TIMEOUT_SECONDS
+        await asyncio.sleep(0)
+        while script.busy_tasks() and time.monotonic() < deadline:
+            await asyncio.sleep(0.005)
+
+    async def release(next_input_ms: float) -> None:
+        script.set_next_input(next_input_ms)
+        await wait_until_released_work_stops()
+
     async def wait_for_results() -> None:
         deadline = time.monotonic() + result_timeout_seconds
         while time.monotonic() < deadline:
@@ -319,6 +337,8 @@ async def _run(
         if wait > 0:
             await asyncio.sleep(wait)
         payload = copy.deepcopy(item.payload)
+        # session.closed comes after every saved response, so every saved response is released before the wait for results.
+        await release(math.inf if payload.get("type") == SESSION_CLOSED else item.server_time_ms)
         if item.record == "audio_measurement":
             if isinstance(payload.get("time_ms"), (int, float)):
                 payload["time_ms"] = round(start_epoch_ms + schedule.offset(float(payload["time_ms"])) * 1000.0, 1)
@@ -337,6 +357,7 @@ async def _run(
         if closed:
             break
     if not closed:
+        await release(math.inf)
         await wait_for_results()
     call.sideband = None
     await call.finish()

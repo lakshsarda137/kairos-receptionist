@@ -3,6 +3,12 @@
 ReplayBackendClient replaces the backend model client. The client returns the tool calls of
 the saved responses, in the saved order, for each delegation. The client makes no network request.
 
+The client returns a saved response only after the replay has sent every input that the saved call
+got before the response. The confirmation check (receptionist/pending_writes.py) reads the transcript
+at the moment of each write call, so the write call must come after the same transcript events as
+in the saved call. A response that the client returned at once would come before the speech that
+the saved call got during the backend request.
+
 RecordingSideband replaces the sideband connection to GPT-Live. The object accepts every
 message that a listener sends, for example call.sideband.session.commentary.append(...), and
 stores the message with the time. The object sends nothing.
@@ -57,7 +63,54 @@ class BackendScript:
     # The tool names whose arguments the saved log does not have, for each delegation.
     missing_arguments: dict[str, list[str]] = field(default_factory=dict)
     unassigned_requests: int = 0
+    # The server time of the next input that the replay has not sent yet. None before the replay starts.
+    # math.inf after the last input or before session.closed: every saved response is then released.
+    next_input_ms: float | None = None
     _tasks: dict[asyncio.Task, str] = field(default_factory=dict)
+    # The tasks that wait in next_response() for the release of a saved response.
+    _waiting: set[asyncio.Task] = field(default_factory=set)
+    _released: set[asyncio.Task] = field(default_factory=set)
+    _changed: asyncio.Event | None = None
+
+    def _event(self) -> asyncio.Event:
+        if self._changed is None:
+            self._changed = asyncio.Event()
+        return self._changed
+
+    def set_next_input(self, server_time_ms: float) -> None:
+        """Store the server time of the next input that the replay sends. Wake each waiting response."""
+        self.next_input_ms = server_time_ms
+        event = self._event()
+        event.set()
+        event.clear()
+
+    def busy_tasks(self) -> list[asyncio.Task]:
+        """Return the delegation tasks that got a saved response and have not reached the next request or the end."""
+        return [task for task in self._released if not task.done() and task not in self._waiting]
+
+    def _is_released(self, response_ms: float | None) -> bool:
+        if response_ms is None or self.next_input_ms is None:
+            return True
+        # The saved call got the response before the next input, so the replay has sent every earlier input.
+        return self.next_input_ms > response_ms
+
+    async def next_response(self, prompt: str, tools: Any) -> BackendResult:
+        """Wait until the replay has sent every input that came before the saved response. Then return next_result()."""
+        task = asyncio.current_task()
+        delegation_id = self._delegation_for_task()
+        recorded = self.delegations.get(delegation_id) if delegation_id is not None else None
+        index = self.used.get(delegation_id, 0) if delegation_id is not None else 0
+        response_ms = recorded.responses[index].server_time_ms if recorded is not None and index < len(recorded.responses) else None
+        if task is not None:
+            self._waiting.add(task)
+        try:
+            while not self._is_released(response_ms):
+                await self._event().wait()
+        finally:
+            if task is not None:
+                self._waiting.discard(task)
+                self._released.add(task)
+        return self.next_result(prompt, tools)
 
     def delegation_started(self, delegation_id: str) -> None:
         if delegation_id not in self.started:
@@ -142,10 +195,10 @@ class ReplayBackendClient:
         self.script = active_script
 
     async def respond(self, prompt: str, conversation: Sequence[Any], tools: Any) -> BackendResult:
-        return self.script.next_result(prompt, tools)
+        return await self.script.next_response(prompt, tools)
 
     async def send_tool_results(self, previous: BackendResult, results: Sequence[Any]) -> BackendResult:
-        return self.script.next_result(previous.prompt, previous.tools)
+        return await self.script.next_response(previous.prompt, previous.tools)
 
 
 # ---------------------------------------------------------------- the sideband connection

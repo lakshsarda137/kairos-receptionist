@@ -55,7 +55,14 @@
   };
 
   const MAX_FRAGMENTS_SHOWN = 40;   // the panel keeps the newest fragments only
+  const SHORT_REPLY_MAX_WORDS = 2;  // a receptionist entry with this many words or fewer, such as "Mm-hm.", is a short reply
   const NEW_PHRASE_GAP_MS = 1500;   // a pause this long between two fragments starts a new phrase
+
+  // Returns true when the transcript entry has at most SHORT_REPLY_MAX_WORDS words.
+  function isShortReply(entry) {
+    const words = entry.querySelector(".words").textContent.trim().split(/\s+/).filter(Boolean);
+    return words.length > 0 && words.length <= SHORT_REPLY_MAX_WORDS;
+  }
 
   // The state of the "What the receptionist hears" panel.
   const hearing = { lastEndMs: null, replySinceLastFragment: false };
@@ -93,6 +100,10 @@
     // Adds the text of one transcript event. Text from the same speaker joins the last entry.
     // GPT-Live can send the closing punctuation of a sentence, such as "?", after the other speaker
     // has started. Text with only punctuation and spaces joins the latest entry of the same speaker.
+    // GPT-Live can say a short reply, such as "Mm-hm." or "Sure,", during a pause in the caller's sentence.
+    // Caller text after a short reply joins the caller entry before the short reply, so the caller's
+    // sentence stays in one entry. The short reply stays below the caller entry, and the next
+    // receptionist text joins the short reply.
     addTranscript(speaker, text) {
       if (!text) return;
       elements.transcriptEmpty.hidden = true;
@@ -100,12 +111,20 @@
       if (/^[\s\p{P}]+$/u.test(text)) {
         const earlier = [...box.querySelectorAll(`.entry.${speaker} .words`)].pop();
         if (earlier) {
-          earlier.textContent = earlier.textContent.trimEnd() + text.trim();
+          earlier.textContent = earlier.textContent.trimEnd() + text.trimStart();
           return;
         }
       }
       const nearBottom = box.scrollHeight - box.scrollTop - box.clientHeight < 40;
       let entry = box.lastElementChild;
+      if (speaker === "caller" && entry && entry.classList.contains("receptionist") && isShortReply(entry)) {
+        const before = entry.previousElementSibling;
+        if (before && before.classList.contains("caller")) {
+          before.querySelector(".words").textContent += text;
+          if (nearBottom) box.scrollTop = box.scrollHeight;
+          return;
+        }
+      }
       if (!entry || !entry.classList.contains(speaker)) {
         entry = document.createElement("div");
         entry.className = `entry ${speaker}`;

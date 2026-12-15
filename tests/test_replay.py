@@ -8,6 +8,7 @@ The tests open no network connection. replay/fakes.py replaces the backend model
 sideband connection, and refuses every connection to another computer.
 """
 
+import asyncio
 import json
 import os
 import socket
@@ -17,6 +18,7 @@ import pytest
 
 from receptionist.settings import PROJECT_FOLDER
 from replay import fakes, read_saved_call, replay_call
+from replay.saved_call import RecordedDelegation, RecordedResponse
 
 REPLAY_FOLDER = Path(os.environ.get("REPLAY_FOLDER") or PROJECT_FOLDER / "saved_calls")
 REPLAY_SPEED = float(os.environ.get("REPLAY_SPEED") or 40)
@@ -142,3 +144,24 @@ def test_network_block_refuses_another_computer():
     with fakes.block_network():
         with pytest.raises(OSError):
             socket.create_connection(("api.openai.com", 443), timeout=1)
+
+
+async def test_a_saved_response_waits_until_the_replay_sent_the_earlier_inputs():
+    """The saved call got the response at server time 2000 ms. The replay returns the response only after the input at 1500 ms."""
+    delegation = RecordedDelegation(
+        delegation_id="item_wait_1",
+        responses=[RecordedResponse(step="book_appointment", tool_calls=[], server_time_ms=2000.0)],
+    )
+    script = fakes.BackendScript(delegations={"item_wait_1": delegation})
+    script.delegation_started("item_wait_1")
+    script.set_next_input(1500.0)
+
+    task = asyncio.create_task(script.next_response("prompt", None), name="delegation item_wait_1")
+    await asyncio.sleep(0.02)
+    assert not task.done()
+    assert script.busy_tasks() == []
+
+    script.set_next_input(2500.0)
+    result = await asyncio.wait_for(task, timeout=1)
+    assert result.tool_calls == ()
+    assert script.used == {"item_wait_1": 1}

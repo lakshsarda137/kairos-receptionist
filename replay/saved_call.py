@@ -59,10 +59,14 @@ class RecordedToolCall:
 
 @dataclass
 class RecordedResponse:
-    """One response of the backend model, from one "delegation_backend" record."""
+    """One response of the backend model, from one "delegation_backend" record.
+
+    server_time_ms is the server time of the record: the time when the saved call got the response.
+    """
 
     step: str
     tool_calls: list[RecordedToolCall]
+    server_time_ms: float | None = None
 
 
 @dataclass
@@ -185,7 +189,9 @@ def read_saved_call(path: str | Path) -> SavedCall:
                 for tool_call, arguments in zip(tool_calls, saved_arguments):
                     if tool_call.arguments is None and isinstance(arguments, dict):
                         tool_call.arguments = dict(arguments)
-            delegation.responses.append(RecordedResponse(step=str(record.get("step")), tool_calls=tool_calls))
+            delegation.responses.append(
+                RecordedResponse(step=str(record.get("step")), tool_calls=tool_calls, server_time_ms=float(record["server_time_ms"]))
+            )
             delegation._open_calls = [tool_call for tool_call in tool_calls if tool_call.arguments is None]
         elif kind == "delegation_workflow":
             delegation = delegation_of(record)
