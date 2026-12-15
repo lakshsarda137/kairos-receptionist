@@ -16,12 +16,14 @@ import json
 import socket
 import threading
 import time
+from datetime import datetime
 from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
 
 from placeholder import tools as placeholder_tools
+from receptionist import clock
 from receptionist import workflows as workflows_module
 from receptionist.backend import BackendResult, ToolCall
 from receptionist.events import call_listeners, speech_edge
@@ -31,6 +33,7 @@ from receptionist.server import create_app
 from receptionist.settings import Settings
 from receptionist.sideband import Call
 from receptionist.tools import READ, WRITE, Tool, ToolSet
+from receptionist.tools.slots import build_slots
 from receptionist.workflows import Workflow, WorkflowSet
 
 delegation = importlib.import_module("receptionist.listeners.delegation")
@@ -43,6 +46,8 @@ DATA_FOLDER = Path(placeholder_tools.DATA_FOLDER)
 SELECT = delegation.SELECTION_TOOL_NAME
 # The delegation ID of the example event in the OpenAI Delegation guide (docs/api_notes.md, question 3).
 DOCUMENTED_ID = "item_9tA2bF3h7K9m2P5q8R1s4"
+# 2026-12-14 is a Monday. The fixture sets the clock to this time before the placeholder tools load the sample data.
+NOW = datetime(2026, 12, 14, 7, 0)
 
 
 # ---------------------------------------------------------------- fixtures
@@ -70,8 +75,9 @@ def block_network(monkeypatch):
 
 
 @pytest.fixture(autouse=True)
-def fresh_placeholder_data():
-    """Reload the placeholder sample data before each test and after each test."""
+def fresh_placeholder_data(monkeypatch):
+    """Set the clock to NOW. Reload the placeholder sample data before each test and after each test."""
+    monkeypatch.setattr(clock, "now", lambda: NOW)
     placeholder_tools.reset()
     yield
     placeholder_tools.reset()
@@ -105,7 +111,8 @@ def load_data(file_name):
 
 def open_slot_ids():
     taken = {appointment["slot_id"] for appointment in load_data("appointments.json")}
-    return [slot["slot_id"] for slot in load_data("slots.json") if slot["slot_id"] not in taken]
+    slots = build_slots(load_data("slots.json"), load_data("office.json")["hours"], NOW)
+    return [slot["slot_id"] for slot in slots if slot["slot_id"] not in taken]
 
 
 PATIENT = load_data("patients.json")[0]
@@ -141,6 +148,11 @@ def calls(*pairs):
 
 def say(text):
     return ("text", text)
+
+
+def calls_with_text(text, *pairs):
+    """A response with tool calls and reply text together."""
+    return ("both", (list(pairs), text))
 
 
 def fail(message):
@@ -180,6 +192,9 @@ class FakeBackend:
         if kind == "text":
             tool_calls = ()
             text = value
+        elif kind == "both":
+            value, text = value
+            tool_calls = tuple(ToolCall(call_id=f"call_{next(_call_ids)}", name=name, arguments=dict(arguments)) for name, arguments in value)
         else:
             tool_calls = tuple(ToolCall(call_id=f"call_{next(_call_ids)}", name=name, arguments=dict(arguments)) for name, arguments in value)
             text = ""
@@ -320,6 +335,39 @@ async def test_a_write_tool_does_not_run_at_the_first_request(backend):
     assert [message["content"] for message in call.sideband.results_for("item_1")] == [READING]
 
 
+NEW_PATIENT = {"first_name": "Ana", "last_name": "Testcaller", "date_of_birth": "1990-05-17", "phone": "555-0199"}
+NEW_PATIENT_READING = "Ana Testcaller, born May seventeenth, nineteen ninety, phone 555-0199. Is that right?"
+
+
+async def test_create_patient_does_not_run_at_the_first_request_and_runs_after_a_yes(backend):
+    call = make_call()
+    await start(call)
+    backend.add(
+        select("book_appointment"),
+        calls(("create_patient", NEW_PATIENT)),
+        say(NEW_PATIENT_READING),
+    )
+    await feed(call, receptionist("Hello, how can I help?"), caller("I'm a new patient, Ana Testcaller. Book a cleaning."))
+    await feed(call, delegation_created("item_1"))
+    await settle(call)
+
+    stored = backend.results_of("create_patient")
+    assert len(stored) == 1 and stored[0]["error_code"] == CONFIRMATION_REQUIRED
+    assert placeholder_tools.find_patient("Ana Testcaller")["error_code"] == "unknown_patient"
+    assert delegation.pending_write(call).tool_name == "create_patient"
+
+    await feed(call, receptionist(NEW_PATIENT_READING), caller("Yes, that's right."))
+    backend.add(calls(("create_patient", NEW_PATIENT)), say("Thanks, Ana. What day suits you?"))
+    await feed(call, delegation_created("item_2"))
+    await settle(call)
+
+    created = backend.results_of("create_patient")[-1]
+    assert created["ok"] is True
+    found = placeholder_tools.find_patient("Ana Testcaller")
+    assert [match["patient_id"] for match in found["patients"]] == [created["patient"]["patient_id"]]
+    assert delegation.pending_write(call) is None
+
+
 async def test_a_repeated_identical_request_after_new_caller_speech_runs_the_write(backend):
     call = make_call()
     await start(call)
@@ -409,11 +457,7 @@ async def test_a_changed_request_discards_the_stored_write_and_cancels_running_b
     await wait_until(lambda: len(backend.requests) == 5)
     [running] = delegation.running_tasks(call)
 
-    backend.add(
-        select("office_questions"),
-        calls(("get_office_info", {"topic": "hours"})),
-        say("Here are the hours."),
-    )
+    backend.add(select("office_questions"), calls(("get_office_info", {"topic": "hours"})))
     await feed(call, caller(" Actually, forget the booking. When are you open?"), delegation_created("item_3"))
     await settle(call)
 
@@ -421,9 +465,11 @@ async def test_a_changed_request_discards_the_stored_write_and_cancels_running_b
     assert delegation.pending_write(call) is None
     assert delegation.current_workflow(call) == "office_questions"
     assert call.sideband.results_for("item_2") == []
-    assert [message["content"] for message in call.sideband.results_for("item_3")] == ["Here are the hours."]
+    # office_questions only reads data, so the runner sends the tool result without a second backend request.
+    [result] = [message["content"] for message in call.sideband.results_for("item_3")]
+    assert result.startswith(delegation.DIRECT_RESULT_INTRO + " Result of get_office_info: ")
     # After the change, the backend model gets only the tools of the new workflow and the selection tool.
-    assert backend.requests[-2]["tools"] == ["get_office_info", SELECT]
+    assert backend.requests[-1]["tools"] == ["get_office_info", "list_open_slots", SELECT]
     assert slot_is_open(FIRST_SLOT)
     records = read_records(call_log.log_path(call))
     assert [record["delegation_id"] for record in records if record["record"] == "delegation_cancelled"] == ["item_2"]
@@ -432,15 +478,18 @@ async def test_a_changed_request_discards_the_stored_write_and_cancels_running_b
 # ---------------------------------------------------------------- workflow selection and the backend request
 
 
-async def test_the_backend_model_gets_only_the_tools_of_the_selected_workflow(backend):
+async def test_the_first_request_gets_the_tools_of_every_workflow(backend):
     call = make_call()
     await start(call)
     await first_booking_request(call, backend)
 
-    selection, first_workflow_request = backend.requests[0], backend.requests[1]
-    assert selection["tools"] == [SELECT]
+    first, first_workflow_request = backend.requests[0], backend.requests[1]
+    every_tool = {name for selected in delegation.workflow_set for name in selected.tools.names()}
+    assert set(first["tools"]) == every_tool | {SELECT}
+    assert first["tools"][-1] == SELECT
     for name in delegation.workflow_set.names():
-        assert name in selection["prompt"]
+        assert name in first["prompt"]
+    # The response had only choose_workflow, so the next request gets only the tools of the chosen workflow.
     booking = delegation.workflow_set.select("book_appointment")
     assert first_workflow_request["tools"] == [*booking.tools.names(), SELECT]
     assert first_workflow_request["prompt"].startswith(booking.prompt)
@@ -484,6 +533,69 @@ async def test_a_request_outside_the_workflows_gets_the_reply_of_the_selection_s
     assert [message["content"] for message in call.sideband.results_for("item_1")] == [reply]
     assert delegation.current_workflow(call) is None
     assert len(backend.requests) == 1
+
+
+async def test_the_first_request_can_choose_the_workflow_and_call_a_tool_in_one_response(backend):
+    """One backend request: choose_workflow and list_open_slots together. office_questions only reads data."""
+    backend.add(calls((SELECT, {"workflow": "office_questions"}), ("list_open_slots", {"date": "2026-12-15"})))
+    call = make_call()
+    await start(call)
+    await feed(call, caller("Is Tuesday, December fifteenth at eight thirty free?"), delegation_created("item_1"))
+    await settle(call)
+
+    assert len(backend.requests) == 1
+    assert delegation.current_workflow(call) == "office_questions"
+    [result] = [message["content"] for message in call.sideband.results_for("item_1")]
+    assert "Result of list_open_slots" in result
+
+
+async def test_a_tool_outside_the_chosen_workflow_is_not_run(backend):
+    """The first response chooses office_questions but calls find_patient. The runner returns an error and asks again."""
+    backend.add(
+        calls((SELECT, {"workflow": "office_questions"}), ("find_patient", {"name": PATIENT_NAME})),
+        say("Which day would you like?"),
+    )
+    call = make_call()
+    await start(call)
+    await feed(call, caller("Is anything free?"), delegation_created("item_1"))
+    await settle(call)
+
+    [output] = backend.results_of("find_patient")
+    assert output["error_code"] == "unknown_tool"
+    follow_up = backend.requests[1]
+    office = delegation.workflow_set.select("office_questions")
+    assert follow_up["prompt"].startswith(office.prompt)
+    # The follow-up keeps the description of find_patient, because the messages hold the find_patient call.
+    assert follow_up["tools"] == [*office.tools.names(), SELECT, "find_patient"]
+    assert [message["content"] for message in call.sideband.results_for("item_1")] == ["Which day would you like?"]
+
+
+async def test_tool_calls_without_choose_workflow_use_the_one_workflow_that_has_the_tools(backend):
+    backend.add(calls(("get_office_info", {"topic": "hours"})))
+    call = make_call()
+    await start(call)
+    await feed(call, caller("When are you open?"), delegation_created("item_1"))
+    await settle(call)
+
+    assert delegation.current_workflow(call) == "office_questions"
+    assert len(backend.requests) == 1
+
+
+async def test_tool_calls_of_several_workflows_without_choose_workflow_use_the_selection_request(backend):
+    """list_open_slots is in three workflows, so the runner asks the older selection request."""
+    backend.add(
+        calls(("list_open_slots", {"date": "2026-12-15"})),
+        select("office_questions"),
+        calls(("list_open_slots", {"date": "2026-12-15"})),
+    )
+    call = make_call()
+    await start(call)
+    await feed(call, caller("Is Tuesday, December fifteenth free?"), delegation_created("item_1"))
+    await settle(call)
+
+    assert backend.requests[1]["tools"] == [SELECT]
+    assert delegation.current_workflow(call) == "office_questions"
+    assert len(backend.requests) == 3
 
 
 # ---------------------------------------------------------------- tool calls at the same time
@@ -538,15 +650,20 @@ async def test_several_plain_tool_calls_in_one_response_run_at_the_same_time(bac
         return Tool(name=name, description=f"A tool named {name}.", parameters=empty_schema(), access=READ, function=function)
 
     monkeypatch.setattr(delegation, "workflow_set", lookup_workflows([waiting_tool("first"), waiting_tool("second")]))
-    backend.add(select("lookups"), calls(("first", {}), ("second", {})), say("Done."))
+    backend.add(select("lookups"), calls(("first", {}), ("second", {})))
     call = make_call()
     await start(call)
     await feed(call, caller("Look up both."), delegation_created("item_1"))
     await settle(call)
 
-    results = backend.requests[2]["results"]
-    assert [result.is_error for result in results] == [False, False]
-    assert [result.output for result in results] == [{"ok": True, "tool": "first"}, {"ok": True, "tool": "second"}]
+    # Both tools only read data, so the runner sends both results without a second backend request.
+    assert len(backend.requests) == 2
+    [result] = [message["content"] for message in call.sideband.results_for("item_1")]
+    assert result == " ".join([
+        delegation.DIRECT_RESULT_INTRO,
+        'Result of first: {"tool": "first"}',
+        'Result of second: {"tool": "second"}',
+    ])
 
 
 async def test_two_write_calls_in_one_response_store_only_the_first(backend, monkeypatch):
@@ -778,3 +895,127 @@ async def test_a_booking_call_through_the_server_listeners_logs_the_delegation_e
     writes = [(r["action"], r["delegation_id"]) for r in records if r["record"] == "delegation_write"]
     assert writes == [("stored", "item_book_1"), ("ran", "item_book_2")]
     assert [m["delegation_id"] for m in call.sideband.sent] == ["item_book_1", "item_book_2"]
+
+
+# ---------------------------------------------------------------- direct results for lookups
+
+
+async def test_a_free_time_question_gets_the_slot_list_without_a_second_backend_request(backend):
+    backend.add(select("office_questions"), calls(("list_open_slots", {"date": "2026-12-15"})))
+    call = make_call()
+    await start(call)
+    await feed(call, caller("Is next Tuesday at eight thirty free?"), delegation_created("item_1"))
+    await settle(call)
+
+    # One selection request and one workflow request. No request writes the reply.
+    assert [request["kind"] for request in backend.requests] == ["respond", "respond"]
+    [result] = [message["content"] for message in call.sideband.results_for("item_1")]
+    assert result.startswith(delegation.DIRECT_RESULT_INTRO + " Result of list_open_slots: ")
+    assert "Tuesday, December 15, 2026 at 8:30 AM" in result
+    assert "slot_id" not in result and "slot-" not in result
+    records = read_records(call_log.log_path(call))
+    [direct] = [record for record in records if record["record"] == "delegation_direct_result"]
+    assert (direct["workflow"], direct["tools"]) == ("office_questions", ["list_open_slots"])
+    assert [record["delegation_id"] for record in records if record["record"] == "delegation_result"] == ["item_1"]
+
+
+async def test_a_failed_lookup_lets_the_backend_model_write_the_reply(backend):
+    backend.add(
+        select("office_questions"),
+        calls(("list_open_slots", {"date": "next Tuesday"})),
+        say("Which date do you mean?"),
+    )
+    call = make_call()
+    await start(call)
+    await feed(call, caller("Is next Tuesday free?"), delegation_created("item_1"))
+    await settle(call)
+
+    assert backend.requests[-1]["kind"] == "results"
+    assert [message["content"] for message in call.sideband.results_for("item_1")] == ["Which date do you mean?"]
+
+
+async def test_a_workflow_with_a_write_tool_never_gets_a_direct_result(backend):
+    """book_appointment has write tools, so the backend model writes the reply after a lookup."""
+    backend.add(select("book_appointment"), calls(("list_open_slots", {"date": "2026-12-15"})), say("I have eight thirty."))
+    call = make_call()
+    await start(call)
+    await feed(call, caller("I'd like to book a cleaning next Tuesday."), delegation_created("item_1"))
+    await settle(call)
+
+    assert [message["content"] for message in call.sideband.results_for("item_1")] == ["I have eight thirty."]
+
+
+# ---------------------------------------------------------------- tool results for the whole call
+
+
+async def test_a_later_delegation_gets_the_tool_results_of_earlier_delegations(backend):
+    """The first lookup result was not spoken in full. The next backend request still has the open times."""
+    backend.add(select("office_questions"), calls(("list_open_slots", {"date": "2026-12-15"})))
+    call = make_call()
+    await start(call)
+    await feed(call, caller("Is Tuesday, December fifteenth free?"), delegation_created("item_1"))
+    await settle(call)
+
+    backend.add(say("Eight thirty is open."))
+    await feed(call, receptionist("Tuesday has some times."), caller(" Which is the first one?"), delegation_created("item_2"))
+    await settle(call)
+
+    prompt = backend.requests[-1]["prompt"]
+    assert "Tool results of earlier requests in this call" in prompt
+    earlier = [json.loads(line) for line in prompt.split("\n") if line.startswith('{"tool": ')]
+    assert [(entry["tool"], entry["arguments"]) for entry in earlier] == [("list_open_slots", {"date": "2026-12-15"})]
+    # The backend model needs the slot IDs for a booking, so the earlier results keep the IDs.
+    assert [slot["slot_id"] for slot in earlier[0]["result"]["slots"]][0].startswith("slot-")
+
+
+async def test_the_first_delegation_has_no_earlier_results(backend):
+    call = make_call()
+    await start(call)
+    await first_booking_request(call, backend)
+    assert all("Tool results of earlier requests" not in request["prompt"] for request in backend.requests)
+
+
+def test_earlier_results_text_leaves_out_the_oldest_results_first():
+    history = [{"tool": f"tool_{number}", "arguments": {}, "result": {"text": "x" * 50}} for number in range(10)]
+    text = delegation.earlier_results_text(history, limit=300)
+    lines = text.split("\n")
+    assert len(text) <= 300
+    assert [json.loads(line)["tool"] for line in lines] == [f"tool_{number}" for number in range(10 - len(lines), 10)]
+
+
+# ---------------------------------------------------------------- choose_workflow with the current workflow
+
+
+async def test_the_workflow_prompt_names_the_current_task_and_forbids_choosing_it_again(backend):
+    call = make_call()
+    await start(call)
+    await first_booking_request(call, backend)
+    prompt = backend.requests[-1]["prompt"]
+    assert "The current task is book_appointment." in prompt
+    assert "Never call choose_workflow with the name of the current task." in prompt
+
+
+async def test_choosing_the_current_workflow_with_reply_text_sends_the_text_without_a_follow_up(backend):
+    call = make_call()
+    await start(call)
+    await first_booking_request(call, backend)
+    count = len(backend.requests)
+    backend.add(calls_with_text("Which day would you like?", (SELECT, {"workflow": "book_appointment"})))
+    await feed(call, receptionist("Anything else?"), caller(" Actually, what day is good?"), delegation_created("item_2"))
+    await settle(call)
+
+    assert len(backend.requests) == count + 1
+    assert [message["content"] for message in call.sideband.results_for("item_2")] == ["Which day would you like?"]
+
+
+async def test_choosing_the_current_workflow_without_text_still_gets_a_follow_up(backend):
+    call = make_call()
+    await start(call)
+    await first_booking_request(call, backend)
+    count = len(backend.requests)
+    backend.add(calls((SELECT, {"workflow": "book_appointment"})), say("Which day would you like?"))
+    await feed(call, receptionist("Anything else?"), caller(" Actually, what day is good?"), delegation_created("item_2"))
+    await settle(call)
+
+    assert len(backend.requests) == count + 2
+    assert [message["content"] for message in call.sideband.results_for("item_2")] == ["Which day would you like?"]

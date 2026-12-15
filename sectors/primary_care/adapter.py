@@ -1,26 +1,26 @@
 """The tool adapter module of the primary care sector.
 
 The setting SECTOR=primary_care in .env makes load_tools() import sectors/primary_care/adapter.py.
-get_tools() returns the seven office tools, connected to the primary care sample data,
+get_tools() returns the eight office tools, connected to the primary care sample data,
 and the refill tool. See receptionist/tools/loader.py for the adapter contract.
 """
 
 from __future__ import annotations
 
 from receptionist.tools import WRITE, Tool
-from receptionist.tools.office_store import ERROR_NOTE, office_tools, schema
+from receptionist.tools.office_store import ERROR_NOTE, TWO_CALLS_NOTE, office_tools, schema
 from sectors.primary_care.tools import STORE, request_prescription_refill
 
 
 def get_tools() -> list[Tool]:
-    """Return the Tool records of the eight tools of the primary care sector."""
+    """Return the Tool records of the nine tools of the primary care sector."""
     return office_tools(STORE) + [
         Tool(
             name="request_prescription_refill",
             description=(
                 "Save a prescription refill request for a clinician to review. The tool does not approve "
-                "the refill. Get the patient ID from find_patient. Call the tool only after the caller "
-                "confirms the medicine name and the pharmacy. " + ERROR_NOTE
+                "the refill. Get the patient ID from find_patient. Call the tool when the caller has "
+                "named the medicine and the pharmacy. " + TWO_CALLS_NOTE + ERROR_NOTE
             ),
             parameters=schema(
                 {

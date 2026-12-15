@@ -138,8 +138,11 @@ async def play(call, messages):
         await delays.on_audio_measurement(call, checked)
 
 
-def turn_delay(turn, reply, tool):
-    return events.turn_delay(turn=turn, reply_delay_ms=reply, tool_delay_ms=tool)
+def turn_delay(turn, reply, tool, answer="reply"):
+    """The page message of one turn. By default, a turn without a tool delay has the reply delay as the time to answer."""
+    if answer == "reply":
+        answer = reply if tool is None else None
+    return events.turn_delay(turn=turn, reply_delay_ms=reply, tool_delay_ms=tool, answer_ms=answer)
 
 
 # ---------------------------------------------------------------- reply delay
@@ -149,16 +152,20 @@ async def test_the_reply_delay_is_from_the_caller_end_to_the_reply_start():
     call = FakeCall()
     await delays.on_call_start(call)
     await play(call, NO_TOOL_TURN)
-    assert delays.turn_delays(call) == [{"turn": 1, "reply_delay_ms": 600.0, "tool_delay_ms": None}]
+    assert delays.turn_delays(call) == [{"turn": 1, "reply_delay_ms": 600.0, "tool_delay_ms": None, "answer_ms": 600.0}]
 
 
-async def test_a_turn_without_a_tool_is_sent_to_the_page_when_the_next_turn_starts():
+async def test_a_turn_without_a_tool_is_sent_to_the_page_when_the_reply_audio_ends():
+    """The page can close the page socket before session.closed, so the turn is not held until the turn ends."""
     call = FakeCall()
     await delays.on_call_start(call)
-    await play(call, NO_TOOL_TURN)
+    await play(call, NO_TOOL_TURN[:-1])
     assert call.page_messages == []
-    await play(call, SECOND_TURN)
+    await play(call, NO_TOOL_TURN[-1:])
     assert call.page_messages == [turn_delay(1, 600.0, None)]
+    # The next turn does not send turn 1 a second time.
+    await play(call, SECOND_TURN)
+    assert call.page_messages == [turn_delay(1, 600.0, None), turn_delay(2, 450.0, None)]
 
 
 async def test_the_last_turn_is_sent_to_the_page_at_session_closed():
@@ -198,7 +205,7 @@ async def test_a_pause_in_the_caller_speech_keeps_one_turn():
         speech(2700, "receptionist", "start"),
         speech(4000, "receptionist", "end"),
     ])
-    assert delays.turn_delays(call) == [{"turn": 1, "reply_delay_ms": 700.0, "tool_delay_ms": None}]
+    assert delays.turn_delays(call) == [{"turn": 1, "reply_delay_ms": 700.0, "tool_delay_ms": None, "answer_ms": 700.0}]
 
 
 async def test_only_the_first_reply_audio_of_a_turn_counts():
@@ -215,7 +222,7 @@ async def test_a_reply_that_starts_during_caller_speech_has_no_reply_delay():
         speech(1500, "caller", "end"),
         speech(2500, "receptionist", "end"),
     ])
-    assert delays.turn_delays(call) == [{"turn": 1, "reply_delay_ms": None, "tool_delay_ms": None}]
+    assert delays.turn_delays(call) == [{"turn": 1, "reply_delay_ms": None, "tool_delay_ms": None, "answer_ms": None}]
 
 
 async def test_caller_speech_over_a_reply_starts_a_new_turn():
@@ -231,10 +238,10 @@ async def test_caller_speech_over_a_reply_starts_a_new_turn():
         speech(5000, "receptionist", "end"),
     ])
     assert delays.turn_delays(call) == [
-        {"turn": 1, "reply_delay_ms": 500.0, "tool_delay_ms": None},
-        {"turn": 2, "reply_delay_ms": 600.0, "tool_delay_ms": None},
+        {"turn": 1, "reply_delay_ms": 500.0, "tool_delay_ms": None, "answer_ms": 500.0},
+        {"turn": 2, "reply_delay_ms": 600.0, "tool_delay_ms": None, "answer_ms": 600.0},
     ]
-    assert call.page_messages == [turn_delay(1, 500.0, None)]
+    assert call.page_messages == [turn_delay(1, 500.0, None), turn_delay(2, 600.0, None)]
 
 
 async def test_the_greeting_before_any_caller_speech_is_not_a_turn():
@@ -242,7 +249,7 @@ async def test_the_greeting_before_any_caller_speech_is_not_a_turn():
     await play(call, [speech(0, "receptionist", "start"), speech(1500, "receptionist", "end")] + [
         {**message, "time_ms": message["time_ms"] + 2000} for message in NO_TOOL_TURN
     ])
-    assert delays.turn_delays(call) == [{"turn": 1, "reply_delay_ms": 600.0, "tool_delay_ms": None}]
+    assert delays.turn_delays(call) == [{"turn": 1, "reply_delay_ms": 600.0, "tool_delay_ms": None, "answer_ms": 600.0}]
 
 
 # ---------------------------------------------------------------- tool delay
@@ -256,7 +263,7 @@ async def test_the_tool_delay_is_from_the_delegation_event_to_the_result(clock):
     await play(call, [speech(2100, "receptionist", "start"), speech(2900, "receptionist", "end")])
     clock.now = 11_250.0
     assert await delays.tool_result_sent(call, "item_1") == 1250.0
-    assert delays.turn_delays(call) == [{"turn": 1, "reply_delay_ms": 600.0, "tool_delay_ms": 1250.0}]
+    assert delays.turn_delays(call) == [{"turn": 1, "reply_delay_ms": 600.0, "tool_delay_ms": 1250.0, "answer_ms": None}]
 
 
 async def test_a_turn_with_both_delays_is_sent_to_the_page_at_once(clock):
@@ -284,7 +291,8 @@ async def test_a_result_before_the_reply_audio_waits_for_the_reply_delay(clock):
     await delays.tool_result_sent(call, "item_1")
     assert call.page_messages == []
     await play(call, [speech(2100, "receptionist", "start")])
-    assert call.page_messages == [turn_delay(1, 600.0, 300.0)]
+    # The result came before the reply audio, so the reply is the answer.
+    assert call.page_messages == [turn_delay(1, 600.0, 300.0, answer=600.0)]
 
 
 async def test_two_delegations_in_one_turn_report_the_longer_tool_delay(clock):
@@ -302,18 +310,59 @@ async def test_two_delegations_in_one_turn_report_the_longer_tool_delay(clock):
     assert call.page_messages == [turn_delay(1, 600.0, 1500.0)]
 
 
-async def test_a_turn_that_ends_before_the_result_is_sent_without_a_tool_delay(clock):
+async def test_a_delegation_during_the_reply_audio_holds_the_turn_until_the_result(clock):
+    """GPT-Live can send the delegation event after the reply audio starts. The page must not get "No tool" first."""
+    call = FakeCall()
+    await play(call, [speech(0, "caller", "start"), speech(1500, "caller", "end"), speech(2100, "receptionist", "start")])
+    clock.now = 10_000.0
+    await delays.on_session_event(call, delegation_created("item_1"))
+    await play(call, [speech(2900, "receptionist", "end")])
+    assert call.page_messages == []
+    clock.now = 11_200.0
+    await delays.tool_result_sent(call, "item_1")
+    assert call.page_messages == [turn_delay(1, 600.0, 1200.0)]
+
+
+async def test_a_turn_that_ends_before_the_result_is_sent_again_with_the_late_tool_delay(clock):
     call = FakeCall()
     await play(call, [speech(0, "caller", "start"), speech(1500, "caller", "end")])
     clock.now = 10_000.0
     await delays.on_session_event(call, delegation_created("item_1"))
     await play(call, [speech(2100, "receptionist", "start"), speech(2900, "receptionist", "end")] + SECOND_TURN[:1])
-    assert call.page_messages == [turn_delay(1, 600.0, None)]
-    # The late result is kept for turn 1. The page already has turn 1, so nothing more is sent.
+    assert call.page_messages == [turn_delay(1, 600.0, None, answer=None)]
+    # The late result belongs to turn 1. The page replaces the row of turn 1 with the second message.
     clock.now = 14_000.0
     assert await delays.tool_result_sent(call, "item_1") == 4000.0
-    assert delays.turn_delays(call)[0] == {"turn": 1, "reply_delay_ms": 600.0, "tool_delay_ms": 4000.0}
-    assert call.page_messages == [turn_delay(1, 600.0, None)]
+    assert delays.turn_delays(call)[0] == {"turn": 1, "reply_delay_ms": 600.0, "tool_delay_ms": 4000.0, "answer_ms": None}
+    assert call.page_messages == [turn_delay(1, 600.0, None, answer=None), turn_delay(1, 600.0, 4000.0)]
+
+
+async def test_the_time_to_answer_runs_to_the_first_speech_after_the_result(clock):
+    """The reply delay measures the acknowledgment. The time to answer measures the answer after the result."""
+    call = FakeCall()
+    await play(call, [speech(0, "caller", "start"), speech(1500, "caller", "end")])
+    clock.now = 1_700.0
+    await delays.on_session_event(call, delegation_created("item_1"))
+    await play(call, [speech(2100, "receptionist", "start"), speech(3000, "receptionist", "end")])
+    clock.now = 4_200.0
+    await delays.tool_result_sent(call, "item_1")
+    assert call.page_messages == [turn_delay(1, 600.0, 2500.0, answer=None)]
+    await play(call, [speech(5000, "receptionist", "start"), speech(7000, "receptionist", "end")])
+    assert call.page_messages[-1] == turn_delay(1, 600.0, 2500.0, answer=3500.0)
+    assert delays.turn_delays(call)[0]["answer_ms"] == 3500.0
+
+
+async def test_speech_that_started_before_the_result_is_not_the_answer(clock):
+    """The receptionist speaks from the acknowledgment into the answer without a pause. The page reports no new start."""
+    call = FakeCall()
+    await play(call, [speech(0, "caller", "start"), speech(1500, "caller", "end")])
+    clock.now = 1_700.0
+    await delays.on_session_event(call, delegation_created("item_1"))
+    await play(call, [speech(2100, "receptionist", "start")])
+    clock.now = 4_200.0
+    await delays.tool_result_sent(call, "item_1")
+    await play(call, [speech(7000, "receptionist", "end")] + SECOND_TURN)
+    assert delays.turn_delays(call)[0]["answer_ms"] is None
 
 
 async def test_a_second_result_for_one_delegation_keeps_the_first_time(clock):
@@ -342,7 +391,7 @@ async def test_a_delegation_before_any_caller_speech_belongs_to_the_first_turn(c
     await play(call, NO_TOOL_TURN)
     clock.now = 10_800.0
     await delays.tool_result_sent(call, "item_1")
-    assert delays.turn_delays(call) == [{"turn": 1, "reply_delay_ms": 600.0, "tool_delay_ms": 800.0}]
+    assert delays.turn_delays(call) == [{"turn": 1, "reply_delay_ms": 600.0, "tool_delay_ms": 800.0, "answer_ms": None}]
 
 
 async def test_each_call_has_its_own_turns(clock):
@@ -350,7 +399,7 @@ async def test_each_call_has_its_own_turns(clock):
     await play(first, [speech(0, "caller", "start"), speech(1000, "caller", "end")])
     await play(second, [speech(0, "receptionist", "start")])
     await play(first, [speech(1300, "receptionist", "start")])
-    assert delays.turn_delays(first) == [{"turn": 1, "reply_delay_ms": 300.0, "tool_delay_ms": None}]
+    assert delays.turn_delays(first) == [{"turn": 1, "reply_delay_ms": 300.0, "tool_delay_ms": None, "answer_ms": 300.0}]
     assert delays.turn_delays(second) == []
 
 
@@ -390,10 +439,10 @@ async def test_the_delays_are_written_to_the_call_log(log_folder, clock):
     records = read_records(call_log.log_path(call))
     reply = [(r["turn"], r["reply_delay_ms"]) for r in records if r["record"] == "reply_delay"]
     tool = [(r["turn"], r["delegation_id"], r["tool_delay_ms"]) for r in records if r["record"] == "tool_delay"]
-    turns = [(r["turn"], r["reply_delay_ms"], r["tool_delay_ms"]) for r in records if r["record"] == "turn_delay"]
+    turns = [(r["turn"], r["reply_delay_ms"], r["tool_delay_ms"], r["answer_ms"]) for r in records if r["record"] == "turn_delay"]
     assert reply == [(1, 600.0), (2, 450.0)]
     assert tool == [(1, "item_1", 1000.0)]
-    assert turns == [(1, 600.0, 1000.0), (2, 450.0, None)]
+    assert [turn[:3] for turn in turns] == [(1, 600.0, 1000.0), (2, 450.0, None)]
     # Each turn_delay record matches the message to the page.
     assert [turn_delay(*turn) for turn in turns] == call.page_messages
 
@@ -555,7 +604,7 @@ async def test_the_real_server_writes_one_log_file_with_events_and_delays(tmp_pa
     assert first_message["type"] == "turn.delay"
     assert (first_message["turn"], first_message["reply_delay_ms"]) == (1, 600.0)
     assert first_message["tool_delay_ms"] == turns[0]["tool_delay_ms"]
-    assert second_message == events.turn_delay(turn=2, reply_delay_ms=450.0, tool_delay_ms=None)
+    assert second_message == events.turn_delay(turn=2, reply_delay_ms=450.0, tool_delay_ms=None, answer_ms=450.0)
     assert [r for r in logged if r["record"] == "transcript"][0]["entries"] == [
         {"speaker": "caller", "text": "Book a cleaning.", "start_ms": 100, "end_ms": 1400},
         {"speaker": "receptionist", "text": "One moment.", "start_ms": 2100, "end_ms": 2700},

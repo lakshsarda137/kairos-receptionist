@@ -40,6 +40,7 @@ from receptionist.backend import (
     ToolResult,
     as_mapping,
     check_follow_up,
+    dated_prompt,
     milliseconds,
 )
 from receptionist.settings import Settings
@@ -130,7 +131,7 @@ class BedrockBackendClient:
         return await self._send(previous.prompt, previous.tools or ToolSet([]), messages)
 
     async def _send(self, prompt: str, tools: ToolSet, messages: list[dict[str, Any]]) -> BackendResult:
-        request: dict[str, Any] = {"modelId": self.model, "messages": messages, "system": [{"text": prompt}]}
+        request: dict[str, Any] = {"modelId": self.model, "messages": messages, "system": [{"text": dated_prompt(prompt)}]}
         if len(tools):
             request["toolConfig"] = {"tools": [tool_description(tool) for tool in tools]}
 

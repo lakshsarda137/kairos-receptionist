@@ -178,3 +178,24 @@ async def test_a_second_copy_of_the_module_reads_the_same_transcript(log_folder)
         await loaded.on_session_event(call, event)
     assert transcript.read_transcript(call) == loaded.read_transcript(call)
     assert len(transcript.read_transcript(call)) == 4
+
+
+async def test_late_punctuation_joins_the_earlier_entry_of_the_same_speaker():
+    """GPT-Live sent "?" after the receptionist had started. The "?" starts no caller entry."""
+    call = make_call()
+    await play(call, [
+        caller("What's your address", 0, 900),
+        receptionist("214", 1200, 1400),
+        caller("?", 900, 950),
+        receptionist(" Maple Street, Suite 3.", 1400, 2500),
+    ])
+    assert [(entry["speaker"], entry["text"]) for entry in transcript.read_transcript(call)] == [
+        ("caller", "What's your address?"),
+        ("receptionist", "214 Maple Street, Suite 3."),
+    ]
+
+
+async def test_punctuation_before_any_entry_of_the_speaker_starts_an_entry():
+    call = make_call()
+    await play(call, [receptionist("Hello.", 0, 300), caller("?", 400, 450)])
+    assert [entry["speaker"] for entry in transcript.read_transcript(call)] == ["receptionist", "caller"]

@@ -7,6 +7,10 @@ and the appointments are in the JSON files of the sector data folder.
 The code is the code of placeholder/tools.py, moved into a class. A class lets each sector
 keep a separate copy of the sample data in memory.
 
+slots.json holds slot times without dates. When a store loads the sample data, build_slots()
+in receptionist/tools/slots.py gives each slot a date, so the sample slots start from today.
+A slot that has started is not listed and cannot be booked.
+
 The write tools change a copy of the sample data in memory.
 No tool writes to a file in the data folder. reset() reloads the copy from the files.
 
@@ -24,7 +28,10 @@ from datetime import date as Date
 from pathlib import Path
 from typing import Any, Mapping
 
+from receptionist import clock
 from receptionist.tools.loader import READ, WRITE, Tool
+from receptionist.tools.names import CLOSE_MATCH_NOTE, EXACT, name_match
+from receptionist.tools.slots import build_slots, has_started
 
 OFFICE_FILE = "office.json"
 PATIENTS_FILE = "patients.json"
@@ -42,6 +49,14 @@ DEFAULT_OFFICE_TOPICS = {
 ERROR_NOTE = (
     'Each result has "ok". When "ok" is false, the result has an "error" sentence. '
     "Tell the caller the problem in plain words."
+)
+
+# The server runs a write in two calls (receptionist/pending_writes.py). The description of each write tool says so,
+# because the backend model reads the tool descriptions.
+TWO_CALLS_NOTE = (
+    "The first call stores the request and returns a confirmation request. Read the details to the caller and ask "
+    "for a yes. After the yes, call the tool again with the same arguments. Only the second call writes. "
+    "Never tell the caller that the change is done before a result shows the change. "
 )
 
 
@@ -87,14 +102,17 @@ class OfficeStore:
 
     def _load_state(self) -> dict[str, Any]:
         appointments = self._read_json(APPOINTMENTS_FILE)
+        office = self._read_json(OFFICE_FILE)
+        patients = self._read_json(PATIENTS_FILE)
         return {
-            "office": self._read_json(OFFICE_FILE),
-            "patients": self._read_json(PATIENTS_FILE),
-            "slots": self._read_json(SLOTS_FILE),
+            "office": office,
+            "patients": patients,
+            "slots": build_slots(self._read_json(SLOTS_FILE), office["hours"], clock.now()),
             "appointments": appointments,
             "summaries": [],
             "requests": {},
             "next_appointment_number": len(appointments) + 1,
+            "next_patient_number": len(patients) + 1,
             "next_summary_number": 1,
             "next_request_number": {},
         }
@@ -106,7 +124,7 @@ class OfficeStore:
         return self._state
 
     def reset(self) -> None:
-        """Reload the sample data from the data files. Delete every saved staff summary and every saved request."""
+        """Reload the sample data from the data files. Delete every saved summary, saved request and created patient."""
         with self.lock:
             self._state = self._load_state()
 
@@ -165,6 +183,11 @@ class OfficeStore:
                 "slot_not_open",
                 f"The slot '{slot_id}' at {slot['start']} is not open. Call list_open_slots and offer the caller an open slot.",
             )
+        if has_started(slot, clock.now()):
+            return None, error_result(
+                "slot_started",
+                f"The slot '{slot_id}' at {slot['start']} has already started. Call list_open_slots and offer the caller a later slot.",
+            )
         return slot, None
 
     def patient_exists(self, state: dict[str, Any], patient_id: Any) -> bool:
@@ -189,7 +212,11 @@ class OfficeStore:
     # Tool functions.
 
     def find_patient(self, name: str) -> dict[str, Any]:
-        """Return every patient whose full name contains each word of the given name. Letter case does not matter."""
+        """Return every patient whose full name contains each word of the given name. Letter case does not matter.
+
+        When no name matches exactly, a name with one changed letter in a word also matches
+        (receptionist/tools/names.py). The result then has a "note" for the backend model.
+        """
         query = clean_text(name)
         if query is None:
             return error_result("invalid_argument", "The patient name is empty. Ask the caller for the full name.")
@@ -197,9 +224,11 @@ class OfficeStore:
         with self.lock:
             state = self.store()
             matches = []
+            kinds = []
             for patient in state["patients"]:
                 name_words = self._patient_name(patient).lower().split()
-                if not all(word in name_words for word in words):
+                kind = name_match(words, name_words)
+                if kind is None:
                     continue
                 appointments = []
                 for appointment in state["appointments"]:
@@ -210,6 +239,7 @@ class OfficeStore:
                     listed.update(self._slot_times(slot))
                     listed["reason"] = appointment["reason"]
                     appointments.append(listed)
+                kinds.append(kind)
                 matches.append(
                     {
                         "patient_id": patient["patient_id"],
@@ -224,10 +254,12 @@ class OfficeStore:
                 "unknown_patient",
                 f"No patient matches the name '{query}'. Ask the caller to spell the first name and the last name.",
             )
-        return {"ok": True, "patients": copy.deepcopy(matches)}
+        if EXACT in kinds:
+            return {"ok": True, "patients": copy.deepcopy([m for m, kind in zip(matches, kinds) if kind == EXACT])}
+        return {"ok": True, "note": CLOSE_MATCH_NOTE, "patients": copy.deepcopy(matches)}
 
     def list_open_slots(self, date: str | None = None) -> dict[str, Any]:
-        """Return every slot without an appointment. A date in ISO format limits the result to slots on the date."""
+        """Return every slot that has no appointment and has not started. A date in ISO format limits the result to slots on the date."""
         day_prefix = None
         if date is not None:
             try:
@@ -237,15 +269,73 @@ class OfficeStore:
                     "invalid_date",
                     f"The date '{date}' is not in the format YYYY-MM-DD. Send the date as year, month and day.",
                 )
+        moment = clock.now()
         with self.lock:
             state = self.store()
             taken = self._taken_slot_ids(state)
             slots = [
                 copy.deepcopy(slot)
                 for slot in state["slots"]
-                if slot["slot_id"] not in taken and (day_prefix is None or slot["start"].startswith(day_prefix))
+                if slot["slot_id"] not in taken
+                and not has_started(slot, moment)
+                and (day_prefix is None or slot["start"].startswith(day_prefix))
             ]
         return {"ok": True, "date": day_prefix, "slots": slots}
+
+    def create_patient(self, first_name: str, last_name: str, date_of_birth: str, phone: str) -> dict[str, Any]:
+        """Add a new patient record in memory and return the record.
+
+        The tool rejects a patient with the same first name, last name and date of birth as an existing patient.
+        """
+        first = clean_text(first_name)
+        last = clean_text(last_name)
+        phone_text = clean_text(phone)
+        if first is None or last is None:
+            return error_result("invalid_argument", "The first name or the last name is empty. Ask the caller to spell the full name.")
+        if phone_text is None:
+            return error_result("invalid_argument", "The phone number is empty. Ask the caller for a phone number.")
+        try:
+            birth = Date.fromisoformat(date_of_birth)
+        except (TypeError, ValueError):
+            return error_result(
+                "invalid_date",
+                f"The date of birth '{date_of_birth}' is not in the format YYYY-MM-DD. Send the date as year, month and day.",
+            )
+        if birth > clock.now().date():
+            return error_result("invalid_date", "The date of birth is after today. Ask the caller for the date of birth again.")
+        with self.lock:
+            state = self.store()
+            for patient in state["patients"]:
+                if (
+                    patient["first_name"].lower() == first.lower()
+                    and patient["last_name"].lower() == last.lower()
+                    and patient["date_of_birth"] == birth.isoformat()
+                ):
+                    return error_result(
+                        "patient_exists",
+                        f"A patient record with this name and date of birth exists. The patient ID is '{patient['patient_id']}'. "
+                        "Use the existing patient ID.",
+                    )
+            existing_ids = {patient["patient_id"] for patient in state["patients"]}
+            number = state["next_patient_number"]
+            while f"patient-{number}" in existing_ids:
+                number += 1
+            state["next_patient_number"] = number + 1
+            record = {
+                "patient_id": f"patient-{number}",
+                "first_name": first,
+                "last_name": last,
+                "date_of_birth": birth.isoformat(),
+                "phone": phone_text,
+            }
+            state["patients"].append(record)
+            created = {
+                "patient_id": record["patient_id"],
+                "name": self._patient_name(record),
+                "date_of_birth": record["date_of_birth"],
+                "phone": record["phone"],
+            }
+        return {"ok": True, "patient": created}
 
     def book_appointment(self, patient_id: str, slot_id: str, reason: str | None = None) -> dict[str, Any]:
         """Book an open slot for a patient and return the new appointment."""
@@ -368,7 +458,7 @@ class OfficeStore:
 
 
 def office_tools(store: OfficeStore) -> list[Tool]:
-    """Return the Tool records of the seven office tools, connected to one OfficeStore."""
+    """Return the Tool records of the eight office tools, connected to one OfficeStore."""
     return [
         Tool(
             name="find_patient",
@@ -389,6 +479,25 @@ def office_tools(store: OfficeStore) -> list[Tool]:
             ),
             access=READ,
             function=store.find_patient,
+        ),
+        Tool(
+            name="create_patient",
+            description=(
+                "Create a patient record for a caller who has no patient record. Call find_patient first. "
+                "Call the tool when the caller has given the full name, the date of birth and the phone number. " + TWO_CALLS_NOTE + 
+                "Returns the new patient ID for book_appointment. " + ERROR_NOTE
+            ),
+            parameters=schema(
+                {
+                    "first_name": {"type": "string", "description": "The first name as the caller spelled the name."},
+                    "last_name": {"type": "string", "description": "The last name as the caller spelled the name."},
+                    "date_of_birth": {"type": "string", "description": "The date of birth in the format YYYY-MM-DD."},
+                    "phone": {"type": "string", "description": "The phone number that the caller gave."},
+                },
+                ["first_name", "last_name", "date_of_birth", "phone"],
+            ),
+            access=WRITE,
+            function=store.create_patient,
         ),
         Tool(
             name="list_open_slots",
@@ -413,8 +522,8 @@ def office_tools(store: OfficeStore) -> list[Tool]:
             name="book_appointment",
             description=(
                 "Book a new appointment for a patient in an open slot. Get the patient ID from find_patient "
-                "and the slot ID from list_open_slots. Call the tool only after the caller confirms the "
-                "patient, the date and the time. " + ERROR_NOTE
+                "and the slot ID from list_open_slots. Call the tool when the caller has chosen the "
+                "date and the time. " + TWO_CALLS_NOTE + ERROR_NOTE
             ),
             parameters=schema(
                 {
@@ -435,7 +544,7 @@ def office_tools(store: OfficeStore) -> list[Tool]:
             description=(
                 "Move an existing appointment to a different open slot. The previous slot becomes open. "
                 "Get the appointment ID from find_patient and the new slot ID from list_open_slots. "
-                "Call the tool only after the caller confirms the new date and time. " + ERROR_NOTE
+                "Call the tool when the caller has chosen the new date and time. " + TWO_CALLS_NOTE + ERROR_NOTE
             ),
             parameters=schema(
                 {
@@ -457,8 +566,8 @@ def office_tools(store: OfficeStore) -> list[Tool]:
             name="cancel_appointment",
             description=(
                 "Cancel an existing appointment. The slot of the appointment becomes open. "
-                "Get the appointment ID from find_patient. Call the tool only after the caller confirms "
-                "the appointment to cancel. " + ERROR_NOTE
+                "Get the appointment ID from find_patient. Call the tool when the caller has named "
+                "the appointment to cancel. " + TWO_CALLS_NOTE + ERROR_NOTE
             ),
             parameters=schema(
                 {
@@ -497,8 +606,8 @@ def office_tools(store: OfficeStore) -> list[Tool]:
             description=(
                 "Save a written summary of the call for the office staff. Use the tool when the caller "
                 "needs a person, or when no other tool can complete the request. The summary states what "
-                "the caller needs. Call the tool only after the caller agrees to a call back from staff. "
-                + ERROR_NOTE
+                "the caller needs. Call the tool when the caller wants a call back from staff. "
+                + TWO_CALLS_NOTE + ERROR_NOTE
             ),
             parameters=schema(
                 {

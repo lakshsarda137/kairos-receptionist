@@ -26,7 +26,7 @@ from receptionist.settings import Settings
 
 interruption = importlib.import_module("receptionist.listeners.interruption")
 
-INSTRUCTION = "Stop speaking and listen to the caller."
+INSTRUCTION = "The caller is speaking over your reply. Stop speaking now and listen until the caller finishes. Then answer the caller's new words and each earlier caller question that you have not answered yet. Delegate to the backend each question that needs an office fact or an open appointment time."
 LOCAL_HOSTS = {"127.0.0.1", "::1", "localhost"}
 
 

@@ -36,7 +36,7 @@ log = logging.getLogger(__name__)
 
 # The folder of the log files. Tests set this variable to a temporary folder.
 # The environment variable RECEPTIONIST_LOG_FOLDER replaces the default folder.
-LOG_FOLDER = Path(os.environ.get("RECEPTIONIST_LOG_FOLDER") or PROJECT_FOLDER / "logs")
+LOG_FOLDER = Path(os.environ.get("RECEPTIONIST_LOG_FOLDER") or PROJECT_FOLDER / "saved_calls")
 
 # The name of the attribute on the Call object that holds the path of the log file.
 PATH_ATTRIBUTE = "call_log_path"

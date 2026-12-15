@@ -5,4 +5,6 @@
 __pycache__/
 .pytest_cache/
 logs/
+# Real call logs. Each log holds the caller's microphone audio, about 6 to 8 MB for each call.
+saved_calls/
 scripted_calls/audio/*.wav

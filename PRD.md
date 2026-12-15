@@ -72,7 +72,7 @@ The targets below are provisional. We set final targets after the first measurem
 1. The receptionist speaks one or two short sentences per turn.
 2. The receptionist asks one question at a time.
 3. The receptionist uses the caller's name after the caller gives it.
-4. The receptionist uses light humor only after the caller jokes first.
+4. The receptionist makes no joke unless the caller clearly tells a joke first. The receptionist never teases the caller.
 5. The receptionist says dates and times as a person says them, for example "Tuesday at ten thirty".
 6. The receptionist repeats the appointment details and waits for a "yes" before any tool writes an appointment.
 7. The receptionist states that the receptionist is an AI assistant when the caller asks.
@@ -93,7 +93,7 @@ OpenAI's documentation says application code must check a required confirmation.
 1. When the caller starts speaking, the receptionist stops speaking and listens. Three mechanisms produce the stop.
    - The conversation rules include OpenAI's interruption instruction. GPT-Live reads the conversation rules at the start of the call. GPT-Live may still speak briefly after an interruption.
    - The browser page mutes the reply audio when the caller speaks over a reply. The browser page ends the mute after the reply audio has stopped for 300 milliseconds.
-   - The Python server then sends GPT-Live one new instruction: "Stop speaking and listen to the caller." The Python server sends the instruction once for each interruption. The message type is `session.instructions.append`.
+   - The Python server then sends GPT-Live one new instruction: "The caller is speaking over your reply. Stop speaking now and listen until the caller finishes. Then answer the caller's new words and each earlier caller question that you have not answered yet. Delegate to the backend each question that needs an office fact or an open appointment time." The Python server sends the instruction once for each interruption. The message type is `session.instructions.append`.
 2. Sometimes the caller stops because the receptionist was still speaking. The caller and the receptionist are then silent. After about 2 seconds, the receptionist says a short invitation such as "Go ahead, you were saying?". The browser page measures the silence from the audio levels, because transcript events do not prove silence.
 3. When the caller corrects a detail in the middle of a sentence, the receptionist uses the latest value and confirms the latest value once.
 4. When the caller changes the request during a booking, the receptionist drops the unfinished booking. The server discards the stored write and cancels the running backend work. An interruption alone does not stop backend work.

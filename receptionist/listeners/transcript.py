@@ -11,6 +11,10 @@ define complete turns or include a transcript-done event." This listener joins
 consecutive deltas of one speaker into one entry. A delta of the other speaker starts a
 new entry.
 
+GPT-Live can send the closing punctuation of a sentence, such as "?", as a separate delta
+after the other speaker has started. A delta with only punctuation and spaces therefore
+joins the latest entry of the same speaker and starts no entry.
+
 The entries are stored on the Call object, not in this module. load_listeners() creates
 a new module object each time, so the Delegation runner can hold a different module
 object. read_transcript() works with any module object, because read_transcript() reads
@@ -18,6 +22,7 @@ the entries from the Call object.
 """
 
 import logging
+import re
 
 from receptionist.listeners.call_log import write_record
 
@@ -27,6 +32,9 @@ SPEAKERS = {
     "session.input_transcript.delta": "caller",
     "session.output_transcript.delta": "receptionist",
 }
+
+# A delta that matches this pattern has only punctuation marks and spaces.
+PUNCTUATION_ONLY = re.compile(r"[\s.,!?;:\u2026'\"\u2019\u201d)\-]+")
 
 # The name of the attribute on the Call object that holds the list of entries.
 ENTRIES_ATTRIBUTE = "transcript_entries"
@@ -61,6 +69,11 @@ async def on_session_event(call, event: dict) -> None:
     if not delta:
         return
     entries = _entries(call)
+    if PUNCTUATION_ONLY.fullmatch(delta):
+        earlier = next((entry for entry in reversed(entries) if entry["speaker"] == speaker), None)
+        if earlier is not None:
+            earlier["text"] = earlier["text"].rstrip() + delta.strip()
+            return
     if entries and entries[-1]["speaker"] == speaker:
         entry = entries[-1]
         entry["text"] += delta

@@ -91,10 +91,19 @@
     },
 
     // Adds the text of one transcript event. Text from the same speaker joins the last entry.
+    // GPT-Live can send the closing punctuation of a sentence, such as "?", after the other speaker
+    // has started. Text with only punctuation and spaces joins the latest entry of the same speaker.
     addTranscript(speaker, text) {
       if (!text) return;
       elements.transcriptEmpty.hidden = true;
       const box = elements.transcript;
+      if (/^[\s\p{P}]+$/u.test(text)) {
+        const earlier = [...box.querySelectorAll(`.entry.${speaker} .words`)].pop();
+        if (earlier) {
+          earlier.textContent = earlier.textContent.trimEnd() + text.trim();
+          return;
+        }
+      }
       const nearBottom = box.scrollHeight - box.scrollTop - box.clientHeight < 40;
       let entry = box.lastElementChild;
       if (!entry || !entry.classList.contains(speaker)) {
@@ -186,12 +195,13 @@
       if (!row) {
         row = document.createElement("tr");
         row.dataset.turn = String(Number(message.turn));
-        row.append(document.createElement("td"), document.createElement("td"), document.createElement("td"));
+        row.append(document.createElement("td"), document.createElement("td"), document.createElement("td"), document.createElement("td"));
         elements.delays.append(row);
       }
       row.cells[0].textContent = String(message.turn);
       row.cells[1].textContent = formatDelay(message.reply_delay_ms, "Not measured");
       row.cells[2].textContent = formatDelay(message.tool_delay_ms, "No tool");
+      row.cells[3].textContent = formatDelay(message.answer_ms, "Not measured");
       elements.delaysEmpty.hidden = true;
       elements.delaysBox.hidden = false;
     },

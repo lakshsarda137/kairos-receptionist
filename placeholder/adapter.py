@@ -19,6 +19,14 @@ ERROR_NOTE = (
     "Tell the caller the problem in plain words."
 )
 
+# The server runs a write in two calls (receptionist/pending_writes.py). The description of each write tool says so,
+# because the backend model reads the tool descriptions.
+TWO_CALLS_NOTE = (
+    "The first call stores the request and returns a confirmation request. Read the details to the caller and ask "
+    "for a yes. After the yes, call the tool again with the same arguments. Only the second call writes. "
+    "Never tell the caller that the change is done before a result shows the change. "
+)
+
 
 def _schema(properties: dict, required: list[str]) -> dict:
     """Return a JSON Schema object with the given properties and the given required fields."""
@@ -31,7 +39,7 @@ def _schema(properties: dict, required: list[str]) -> dict:
 
 
 def get_tools() -> list[Tool]:
-    """Return the Tool records of the seven placeholder tools."""
+    """Return the Tool records of the eight placeholder tools."""
     return [
         Tool(
             name="find_patient",
@@ -52,6 +60,25 @@ def get_tools() -> list[Tool]:
             ),
             access=READ,
             function=tools.find_patient,
+        ),
+        Tool(
+            name="create_patient",
+            description=(
+                "Create a patient record for a caller who has no patient record. Call find_patient first. "
+                "Call the tool when the caller has given the full name, the date of birth and the phone number. " + TWO_CALLS_NOTE + 
+                "Returns the new patient ID for book_appointment. " + ERROR_NOTE
+            ),
+            parameters=_schema(
+                {
+                    "first_name": {"type": "string", "description": "The first name as the caller spelled the name."},
+                    "last_name": {"type": "string", "description": "The last name as the caller spelled the name."},
+                    "date_of_birth": {"type": "string", "description": "The date of birth in the format YYYY-MM-DD."},
+                    "phone": {"type": "string", "description": "The phone number that the caller gave."},
+                },
+                ["first_name", "last_name", "date_of_birth", "phone"],
+            ),
+            access=WRITE,
+            function=tools.create_patient,
         ),
         Tool(
             name="list_open_slots",
@@ -76,8 +103,8 @@ def get_tools() -> list[Tool]:
             name="book_appointment",
             description=(
                 "Book a new appointment for a patient in an open slot. Get the patient ID from find_patient "
-                "and the slot ID from list_open_slots. Call the tool only after the caller confirms the "
-                "patient, the date and the time. " + ERROR_NOTE
+                "and the slot ID from list_open_slots. Call the tool when the caller has chosen the "
+                "date and the time. " + TWO_CALLS_NOTE + ERROR_NOTE
             ),
             parameters=_schema(
                 {
@@ -98,7 +125,7 @@ def get_tools() -> list[Tool]:
             description=(
                 "Move an existing appointment to a different open slot. The previous slot becomes open. "
                 "Get the appointment ID from find_patient and the new slot ID from list_open_slots. "
-                "Call the tool only after the caller confirms the new date and time. " + ERROR_NOTE
+                "Call the tool when the caller has chosen the new date and time. " + TWO_CALLS_NOTE + ERROR_NOTE
             ),
             parameters=_schema(
                 {
@@ -120,8 +147,8 @@ def get_tools() -> list[Tool]:
             name="cancel_appointment",
             description=(
                 "Cancel an existing appointment. The slot of the appointment becomes open. "
-                "Get the appointment ID from find_patient. Call the tool only after the caller confirms "
-                "the appointment to cancel. " + ERROR_NOTE
+                "Get the appointment ID from find_patient. Call the tool when the caller has named "
+                "the appointment to cancel. " + TWO_CALLS_NOTE + ERROR_NOTE
             ),
             parameters=_schema(
                 {
@@ -160,8 +187,8 @@ def get_tools() -> list[Tool]:
             description=(
                 "Save a written summary of the call for the office staff. Use the tool when the caller "
                 "needs a person, or when no other tool can complete the request. The summary states what "
-                "the caller needs. Call the tool only after the caller agrees to a call back from staff. "
-                + ERROR_NOTE
+                "the caller needs. Call the tool when the caller wants a call back from staff. "
+                + TWO_CALLS_NOTE + ERROR_NOTE
             ),
             parameters=_schema(
                 {

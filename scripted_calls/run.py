@@ -80,6 +80,22 @@ CHROME_FLAG_SOURCES = {
         "content/public/common/content_switches.cc: \"Bypass the media stream infobar by selecting the default "
         "device for media streams (e.g. WebRTC). Works with --use-fake-device-for-media-stream.\""
     ),
+    "--disable-features=AudioServiceSandbox": (
+        "base/base_switches.h: \"Comma-separated list of feature names to disable.\" and "
+        "content/public/common/content_features.cc: \"Enables the audio-service sandbox.\" The feature is "
+        "enabled by default on macOS. With the sandbox on, Chrome 150 writes \"Failed to read <path> as input "
+        "to the fake device. Try disabling the sandbox with --no-sandbox.\" and the microphone is silent."
+    ),
+    "--disable-background-timer-throttling": (
+        "content/public/common/content_switches.cc: \"Disable task throttling of timer tasks from background pages.\" "
+        "With --mute-audio the page plays no audible sound, so Chrome slows the timers of a hidden page to one run "
+        "per second. The page then misses short caller speech."
+    ),
+    "--disable-renderer-backgrounding": (
+        "content/public/common/content_switches.cc: kDisableRendererBackgrounding = \"disable-renderer-backgrounding\". "
+        "The comment says that the browser still computes each renderer process's priority, \"so that tests can verify "
+        "the priority policy without being slowed down by actual backgrounding.\""
+    ),
     "--autoplay-policy=no-user-gesture-required": (
         "media/base/media_switches.cc: \"Command line flag name to set the autoplay policy.\" and "
         "\"Autoplay policy that does not require any user gesture.\""
@@ -252,6 +268,11 @@ def build_chrome_command(chrome: str, wav_path: Path, debug_port: int, profile_d
         "--use-fake-ui-for-media-stream",
         # %noloop plays the file once. Each script ends in silence, so the microphone is silent afterwards.
         f"--use-file-for-fake-audio-capture={wav_path}%noloop",
+        # The audio sandbox stops Chrome from reading the WAV file. This flag turns off the audio sandbox only.
+        "--disable-features=AudioServiceSandbox",
+        # A hidden page runs a 20 millisecond timer about once per second. These flags keep the timer at full speed.
+        "--disable-background-timer-throttling",
+        "--disable-renderer-backgrounding",
         # The page starts an AudioContext and plays the reply audio. This flag allows both without a user gesture.
         "--autoplay-policy=no-user-gesture-required",
     ]

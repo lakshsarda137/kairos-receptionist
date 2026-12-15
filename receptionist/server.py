@@ -3,6 +3,10 @@
 Start the server with:  uv run python -m receptionist.server
 Then open http://127.0.0.1:8000 in a browser on the same computer.
 
+The server restarts by itself after a change to a code, prompt, workflow or data file
+(receptionist/reloader.py). The restart waits until no call is active. A change that does
+not load leaves the old server running. --no-reload turns the restart off.
+
 Routes:
     GET  /, /app.js, /style.css        the browser page, from the web/ folder
     POST /api/session                  body {"sdp": <offer>}; reply 201 {"session_id", "sdp": <answer>}
@@ -39,6 +43,7 @@ CLOSE_WAIT_SECONDS = 10
 MAX_OFFER_BYTES = 200_000
 
 STATE = web.AppKey("state", dict)
+RELOADER = web.AppKey("reloader", asyncio.Task)
 
 
 def _same_origin(request: web.Request) -> bool:
@@ -188,10 +193,29 @@ def create_app(
 def main() -> None:
     parser = argparse.ArgumentParser(description="Start the receptionist server.")
     parser.add_argument("--port", type=int, default=8000)
+    parser.add_argument("--no-reload", action="store_true",
+                        help="do not restart the server when a code, prompt, workflow or data file changes")
+    parser.add_argument("--check", action="store_true",
+                        help="load the settings, the listeners, the tools and the workflows, then exit without serving")
     arguments = parser.parse_args()
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s")
     settings = get_settings()
     app = create_app(settings)
+    if arguments.check:
+        return
+    if not arguments.no_reload:
+        # receptionist/reloader.py restarts the server after a change, when no call is active.
+        from receptionist import reloader
+
+        async def start_reloader(app: web.Application) -> None:
+            calls = app[STATE]["calls"]
+            app[RELOADER] = asyncio.create_task(reloader.watch(lambda: len(calls)))
+
+        async def stop_reloader(app: web.Application) -> None:
+            app[RELOADER].cancel()
+
+        app.on_startup.append(start_reloader)
+        app.on_cleanup.append(stop_reloader)
     print(f"Open http://127.0.0.1:{arguments.port} in Chrome on this computer. Press Control-C to stop.")
     web.run_app(app, host="127.0.0.1", port=arguments.port, print=None)
 

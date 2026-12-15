@@ -14,11 +14,10 @@ PROMPTS_FOLDER = PROJECT_FOLDER / "prompts"
 GREETING_FILE = PROJECT_FOLDER / "startup" / "greeting.md"
 
 # GPT-Live waits this many milliseconds after a delegation before GPT-Live requests a
-# spoken acknowledgment. The OpenAI documentation allows 0 to 800. PRD latency requirement
-# 2 asks for the acknowledgment within 800 milliseconds. 400 milliseconds leaves time for
-# the speech to start before 800 milliseconds. A fast tool result sent within 400
-# milliseconds cancels the acknowledgment, so the receptionist skips a needless "One moment".
-ACKNOWLEDGEMENT_DELAY_MS = 400
+# spoken acknowledgment. The OpenAI documentation allows 0 to 800. 0 requests the
+# acknowledgment at once, so the caller hears the acknowledgment as early as possible
+# (PRD latency requirement 2: an acknowledgment within 800 milliseconds).
+ACKNOWLEDGEMENT_DELAY_MS = 0
 
 
 def read_instructions(prompts_dir: Path = PROMPTS_FOLDER) -> str:

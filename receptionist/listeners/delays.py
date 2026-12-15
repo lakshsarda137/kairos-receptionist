@@ -20,10 +20,25 @@ session.commentary.appended cannot replace this call: in the OpenAI package the 
 has only event_id, client_event_id, start_ms and end_ms, and no delegation ID. The tool
 delay of a turn is the longest tool delay of the delegations in the turn.
 
-The listener writes each delay to the call log and sends each turn to the page once,
-with events.turn_delay(...). The listener sends a turn when both delays are known, or
-else when the turn ends. A turn ends when the next turn starts, at session.closed, or at
-the end of the call.
+Time to answer: the time from the end of the caller's speech to the start of the answer.
+For a turn without a delegation, the time to answer equals the reply delay. For a turn with
+delegations, the answer is the first receptionist speech that starts after the server sent the
+result of every delegation of the turn. The reply delay of such a turn often measures only a
+spoken acknowledgment, such as "Let me check". When the receptionist speaks without a pause
+from the acknowledgment into the answer, the page reports no new speech start, and the turn
+has no time to answer.
+
+The listener writes each delay to the call log and sends each turn to the page with
+events.turn_delay(...). The listener sends a turn at the first of these moments:
+- The first reply audio of the turn ends, the reply delay is known and the turn has no delegation.
+  The listener waits for the end of the reply audio, because GPT-Live can send a delegation
+  event after the reply audio starts.
+- The reply delay and the tool delay of every delegation of the turn are known.
+- The turn ends. A turn ends when the next turn starts, at session.closed, or at the end of the call.
+The page can close the page socket before session.closed. The listener therefore sends a turn
+without a tool at the end of the reply audio, and does not wait for the end of the turn. When a later delegation or tool result
+changes the delays of a turn that the page already has, the listener sends the turn again.
+The page replaces the row of a turn with the later message.
 
 The state of each call is stored on the Call object, not in this module.
 load_listeners() creates a new module object each time, so the Delegation runner can
@@ -56,7 +71,15 @@ class _Turn:
     reply_measured: bool = False
     reply_delay_ms: float | None = None
     delegation_ids: list[str] = field(default_factory=list)
-    sent: bool = False
+    # The time to answer of a turn with delegations. A turn without a delegation uses the reply delay.
+    answer_ms: float | None = None
+    # The reply delay, the tool delay and the time to answer in the last message to the page.
+    # None before the first message.
+    sent_delays: tuple[float | None, float | None, float | None] | None = None
+
+    @property
+    def sent(self) -> bool:
+        return self.sent_delays is not None
 
 
 @dataclass
@@ -64,6 +87,8 @@ class _Delegation:
     turn: _Turn | None
     created_ms: float
     tool_delay_ms: float | None = None
+    # The server time when the server sent the result.
+    result_ms: float | None = None
 
 
 @dataclass
@@ -91,35 +116,57 @@ def _tool_delay(state: _CallState, turn: _Turn) -> float | None:
     return max(values) if values else None
 
 
+def _answer(turn: _Turn) -> float | None:
+    return turn.answer_ms if turn.delegation_ids else turn.reply_delay_ms
+
+
 def turn_delays(call) -> list[dict]:
-    """Return the reply delay and the tool delay of each turn of the call, in turn order."""
+    """Return the reply delay, the tool delay and the time to answer of each turn of the call, in turn order."""
     state = _state(call)
     return [
-        {"turn": turn.number, "reply_delay_ms": turn.reply_delay_ms, "tool_delay_ms": _tool_delay(state, turn)}
+        {"turn": turn.number, "reply_delay_ms": turn.reply_delay_ms, "tool_delay_ms": _tool_delay(state, turn),
+         "answer_ms": _answer(turn)}
         for turn in state.turns
     ]
 
 
 async def _send(call, state: _CallState, turn: _Turn) -> None:
-    turn.sent = True
+    """Send the delays of the turn to the page, unless the page already has the same delays."""
     tool_delay_ms = _tool_delay(state, turn)
-    write_record(call, "turn_delay", turn=turn.number, reply_delay_ms=turn.reply_delay_ms, tool_delay_ms=tool_delay_ms)
-    message = events.turn_delay(turn=turn.number, reply_delay_ms=turn.reply_delay_ms, tool_delay_ms=tool_delay_ms)
+    answer_ms = _answer(turn)
+    if turn.sent_delays == (turn.reply_delay_ms, tool_delay_ms, answer_ms):
+        return
+    turn.sent_delays = (turn.reply_delay_ms, tool_delay_ms, answer_ms)
+    write_record(
+        call, "turn_delay", turn=turn.number, reply_delay_ms=turn.reply_delay_ms, tool_delay_ms=tool_delay_ms,
+        answer_ms=answer_ms,
+    )
+    message = events.turn_delay(
+        turn=turn.number, reply_delay_ms=turn.reply_delay_ms, tool_delay_ms=tool_delay_ms, answer_ms=answer_ms
+    )
     try:
         await call.send_to_page(message)
     except Exception as error:
         log.error("Call %s: sending the delays of turn %d to the page failed: %s", call.session_id, turn.number, type(error).__name__)
 
 
-async def _send_if_both_known(call, state: _CallState, turn: _Turn) -> None:
-    if turn.sent or turn.reply_delay_ms is None or not turn.delegation_ids:
-        return
+async def _send_if_known(call, state: _CallState, turn: _Turn, reply_ended: bool = False) -> None:
+    """Send the turn when the reply delay is known and every delegation of the turn has a tool delay.
+
+    A turn without a delegation is sent only when reply_ended is True. A turn that the page
+    already has is sent again when the delays changed.
+    """
+    if not turn.sent:
+        if turn.reply_delay_ms is None:
+            return
+        if not turn.delegation_ids and not reply_ended:
+            return
     if all(state.delegations[i].tool_delay_ms is not None for i in turn.delegation_ids):
         await _send(call, state, turn)
 
 
 async def _end_turn(call, state: _CallState, turn: _Turn | None) -> None:
-    if turn is not None and not turn.sent:
+    if turn is not None:
         await _send(call, state, turn)
 
 
@@ -151,6 +198,9 @@ async def _caller_edge(call, state: _CallState, edge: str, time_ms: float) -> No
 async def _receptionist_edge(call, state: _CallState, edge: str, time_ms: float) -> None:
     if edge == "end":
         state.receptionist_speaking = False
+        turn = state.current
+        if turn is not None and turn.receptionist_spoke:
+            await _send_if_known(call, state, turn, reply_ended=True)
         return
     if state.receptionist_speaking:
         return
@@ -160,7 +210,10 @@ async def _receptionist_edge(call, state: _CallState, edge: str, time_ms: float)
         # The greeting comes before any caller speech. The greeting is not part of a turn.
         return
     turn.receptionist_spoke = True
+    answered = _record_answer(call, state, turn, time_ms)
     if turn.reply_measured:
+        if answered and turn.sent:
+            await _send(call, state, turn)
         return
     turn.reply_measured = True
     if state.caller_speaking or turn.last_caller_end_ms is None:
@@ -171,7 +224,22 @@ async def _receptionist_edge(call, state: _CallState, edge: str, time_ms: float)
         call, "reply_delay", turn=turn.number, reply_delay_ms=turn.reply_delay_ms,
         caller_end_ms=turn.last_caller_end_ms, reply_start_ms=time_ms,
     )
-    await _send_if_both_known(call, state, turn)
+    await _send_if_known(call, state, turn)
+
+
+def _record_answer(call, state: _CallState, turn: _Turn, time_ms: float) -> bool:
+    """Store the time to answer when receptionist speech starts after the result of every delegation of the turn.
+
+    Return True when the function stored a time to answer.
+    """
+    if not turn.delegation_ids or turn.answer_ms is not None or turn.last_caller_end_ms is None:
+        return False
+    results = [state.delegations[i].result_ms for i in turn.delegation_ids]
+    if any(result is None for result in results) or time_ms < max(results):
+        return False
+    turn.answer_ms = round(time_ms - turn.last_caller_end_ms, 1)
+    write_record(call, "answer_time", turn=turn.number, answer_ms=turn.answer_ms, answer_start_ms=time_ms)
+    return True
 
 
 async def tool_result_sent(call, delegation_id: str) -> float | None:
@@ -190,13 +258,14 @@ async def tool_result_sent(call, delegation_id: str) -> float | None:
     if delegation.tool_delay_ms is not None:
         return delegation.tool_delay_ms
     delegation.tool_delay_ms = round(now - delegation.created_ms, 1)
+    delegation.result_ms = now
     turn = delegation.turn
     write_record(
         call, "tool_delay", turn=turn.number if turn else None, delegation_id=delegation_id,
         tool_delay_ms=delegation.tool_delay_ms, after_turn_sent=bool(turn and turn.sent),
     )
     if turn is not None:
-        await _send_if_both_known(call, state, turn)
+        await _send_if_known(call, state, turn)
     return delegation.tool_delay_ms
 
 

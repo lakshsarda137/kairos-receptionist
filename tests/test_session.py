@@ -375,7 +375,7 @@ async def test_server_sends_turn_delays_to_the_page(project):
         socket_to_page = await client.ws_connect("/api/calls/live_test_1/page")
         await socket_to_page.send_str(json.dumps(events.speech_edge(time_ms=5.0, source="caller", edge="start")))
         message = await asyncio.wait_for(socket_to_page.receive_json(), timeout=2)
-        assert message == {"type": "turn.delay", "turn": 1, "reply_delay_ms": 640.0, "tool_delay_ms": None}
+        assert message == {"type": "turn.delay", "turn": 1, "reply_delay_ms": 640.0, "tool_delay_ms": None, "answer_ms": None}
         await socket_to_page.close()
     finally:
         await client.close()
@@ -493,3 +493,19 @@ async def test_no_response_to_the_page_contains_the_api_key(project):
     for text in texts:
         assert SECRET_KEY not in text
         assert "sk-" not in text
+
+
+async def test_close_session_on_a_closed_sideband_raises_nothing(caplog):
+    """GPT-Live can close the sideband before the page socket closes. Sending session.close then fails."""
+    from receptionist.sideband import Call
+
+    class ClosedSession:
+        async def close(self):
+            raise ConnectionError("sent 1000 (OK); no close frame received")
+
+    call = Call("live_test", [])
+    call.sideband = SimpleNamespace(session=ClosedSession())
+    call.sideband_ready.set()
+    with caplog.at_level("INFO"):
+        await call.close_session()
+    assert "session.close was not sent, because the sideband is closed (ConnectionError)" in caplog.text

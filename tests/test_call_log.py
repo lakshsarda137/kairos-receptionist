@@ -6,7 +6,7 @@ in the OpenAI package (openai/types/live). The measurements use the page message
 in receptionist/events.py.
 
 Every test writes the log files to tmp_path. The log_folder fixture sets
-call_log.LOG_FOLDER, so no test writes to the logs/ folder of the project.
+call_log.LOG_FOLDER, so no test writes to the saved_calls/ folder of the project.
 """
 
 import importlib
@@ -231,7 +231,7 @@ def test_the_default_log_folder_is_logs_in_the_project_folder(monkeypatch):
     monkeypatch.delenv("RECEPTIONIST_LOG_FOLDER", raising=False)
     fresh = importlib.reload(importlib.import_module("receptionist.listeners.call_log"))
     try:
-        assert fresh.LOG_FOLDER == PROJECT_FOLDER / "logs"
+        assert fresh.LOG_FOLDER == PROJECT_FOLDER / "saved_calls"
     finally:
         importlib.reload(fresh)
 

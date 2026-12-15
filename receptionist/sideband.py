@@ -60,7 +60,14 @@ class Call:
             await self.finish()
             return
         log.info("Call %s: sending session.close", self.session_id)
-        await self.sideband.session.close()
+        try:
+            await self.sideband.session.close()
+        except Exception as error:
+            # GPT-Live can close the sideband first, for example after session.closed. The page
+            # socket can close in the short time before finish() sets self.ended. The session is
+            # then already closed, so the failed send needs no other action.
+            log.info("Call %s: session.close was not sent, because the sideband is closed (%s)",
+                     self.session_id, type(error).__name__)
 
     async def finish(self) -> None:
         """Run once at the end of the call: call on_call_end on every listener and close the page sockets."""

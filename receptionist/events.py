@@ -15,7 +15,7 @@ The page and the server run on the same computer, so the two clocks agree.
 
 The server sends one kind of message to the page:
 
-    {"type": "turn.delay", "turn": 3, "reply_delay_ms": 640.0, "tool_delay_ms": null}
+    {"type": "turn.delay", "turn": 3, "reply_delay_ms": 640.0, "tool_delay_ms": null, "answer_ms": 640.0}
         The reply delay and the tool delay of one turn. A delay is null when the turn has no
         such delay, for example a turn that needs no tool.
 """
@@ -57,8 +57,11 @@ def speech_edge(*, time_ms: float, source: str, edge: str) -> dict:
     return {"type": AUDIO_SPEECH, "time_ms": float(time_ms), "source": source, "edge": edge}
 
 
-def turn_delay(*, turn: int, reply_delay_ms: float | None, tool_delay_ms: float | None) -> dict:
-    return {"type": TURN_DELAY, "turn": int(turn), "reply_delay_ms": reply_delay_ms, "tool_delay_ms": tool_delay_ms}
+def turn_delay(*, turn: int, reply_delay_ms: float | None, tool_delay_ms: float | None, answer_ms: float | None = None) -> dict:
+    return {
+        "type": TURN_DELAY, "turn": int(turn), "reply_delay_ms": reply_delay_ms, "tool_delay_ms": tool_delay_ms,
+        "answer_ms": answer_ms,
+    }
 
 
 def _number(message: dict, key: str, low: float | None = None, high: float | None = None) -> float:

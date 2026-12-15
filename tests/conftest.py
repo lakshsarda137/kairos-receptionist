@@ -2,7 +2,7 @@
 
 The server test in tests/test_interruption.py loads the real listener modules, and
 receptionist/listeners/call_log.py then writes a log file. This fixture sets the log
-folder to a temporary folder, so no test writes into logs/ in the project folder.
+folder to a temporary folder, so no test writes into saved_calls/ in the project folder.
 call_log.py reads RECEPTIONIST_LOG_FOLDER each time the module is loaded.
 """
 

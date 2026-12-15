@@ -7,6 +7,10 @@ and pass the call to staff with a written summary.
 The tools read every office fact from the JSON files in placeholder/data/.
 placeholder/tools.py contains no hour, address, price, insurance name, patient name or slot time.
 
+slots.json holds slot times without dates. When the tools load the sample data, build_slots()
+in receptionist/tools/slots.py gives each slot a date, so the sample slots start from today.
+A slot that has started is not listed and cannot be booked.
+
 The write tools change a copy of the sample data in memory.
 No tool writes to a file in placeholder/data/. reset() reloads the copy from the files.
 
@@ -23,6 +27,10 @@ import threading
 from datetime import date as Date
 from pathlib import Path
 from typing import Any
+
+from receptionist import clock
+from receptionist.tools.names import CLOSE_MATCH_NOTE, EXACT, name_match
+from receptionist.tools.slots import build_slots, has_started
 
 DATA_FOLDER = Path(__file__).resolve().parent / "data"
 
@@ -54,13 +62,16 @@ def _read_json(file_name: str) -> Any:
 def _load_state() -> dict[str, Any]:
     """Read every data file and return a new in-memory copy of the sample data."""
     appointments = _read_json(APPOINTMENTS_FILE)
+    office = _read_json(OFFICE_FILE)
+    patients = _read_json(PATIENTS_FILE)
     return {
-        "office": _read_json(OFFICE_FILE),
-        "patients": _read_json(PATIENTS_FILE),
-        "slots": _read_json(SLOTS_FILE),
+        "office": office,
+        "patients": patients,
+        "slots": build_slots(_read_json(SLOTS_FILE), office["hours"], clock.now()),
         "appointments": appointments,
         "summaries": [],
         "next_appointment_number": len(appointments) + 1,
+        "next_patient_number": len(patients) + 1,
         "next_summary_number": 1,
     }
 
@@ -77,7 +88,7 @@ def _store() -> dict[str, Any]:
 
 
 def reset() -> None:
-    """Reload the sample data from the data files and delete every saved staff summary.
+    """Reload the sample data from the data files. Delete every saved staff summary and every created patient.
 
     Tests call reset() so each test starts from the sample data.
     """
@@ -153,6 +164,11 @@ def _check_open_slot(state: dict[str, Any], slot_id: Any) -> tuple[dict[str, Any
             "slot_not_open",
             f"The slot '{slot_id}' at {slot['start']} is not open. Call list_open_slots and offer the caller an open slot.",
         )
+    if has_started(slot, clock.now()):
+        return None, _error(
+            "slot_started",
+            f"The slot '{slot_id}' at {slot['start']} has already started. Call list_open_slots and offer the caller a later slot.",
+        )
     return slot, None
 
 
@@ -175,6 +191,8 @@ def find_patient(name: str) -> dict[str, Any]:
     """Return every patient whose full name contains each word of the given name.
 
     Letter case does not matter. Each patient record includes the appointments of the patient.
+    When no name matches exactly, a name with one changed letter in a word also matches
+    (receptionist/tools/names.py). The result then has a "note" for the backend model.
     """
     query = _clean_text(name)
     if query is None:
@@ -183,9 +201,11 @@ def find_patient(name: str) -> dict[str, Any]:
     with _lock:
         state = _store()
         matches = []
+        kinds = []
         for patient in state["patients"]:
             name_words = _patient_name(patient).lower().split()
-            if not all(word in name_words for word in words):
+            kind = name_match(words, name_words)
+            if kind is None:
                 continue
             appointments = []
             for appointment in state["appointments"]:
@@ -196,6 +216,7 @@ def find_patient(name: str) -> dict[str, Any]:
                 listed.update(_slot_times(slot))
                 listed["reason"] = appointment["reason"]
                 appointments.append(listed)
+            kinds.append(kind)
             matches.append(
                 {
                     "patient_id": patient["patient_id"],
@@ -210,11 +231,13 @@ def find_patient(name: str) -> dict[str, Any]:
             "unknown_patient",
             f"No patient matches the name '{query}'. Ask the caller to spell the first name and the last name.",
         )
-    return {"ok": True, "patients": copy.deepcopy(matches)}
+    if EXACT in kinds:
+        return {"ok": True, "patients": copy.deepcopy([m for m, kind in zip(matches, kinds) if kind == EXACT])}
+    return {"ok": True, "note": CLOSE_MATCH_NOTE, "patients": copy.deepcopy(matches)}
 
 
 def list_open_slots(date: str | None = None) -> dict[str, Any]:
-    """Return every slot without an appointment. A date in ISO format limits the result to slots on the date."""
+    """Return every slot that has no appointment and has not started. A date in ISO format limits the result to slots on the date."""
     day_prefix = None
     if date is not None:
         try:
@@ -224,15 +247,74 @@ def list_open_slots(date: str | None = None) -> dict[str, Any]:
                 "invalid_date",
                 f"The date '{date}' is not in the format YYYY-MM-DD. Send the date as year, month and day.",
             )
+    moment = clock.now()
     with _lock:
         state = _store()
         taken = _taken_slot_ids(state)
         slots = [
             copy.deepcopy(slot)
             for slot in state["slots"]
-            if slot["slot_id"] not in taken and (day_prefix is None or slot["start"].startswith(day_prefix))
+            if slot["slot_id"] not in taken
+            and not has_started(slot, moment)
+            and (day_prefix is None or slot["start"].startswith(day_prefix))
         ]
     return {"ok": True, "date": day_prefix, "slots": slots}
+
+
+def create_patient(first_name: str, last_name: str, date_of_birth: str, phone: str) -> dict[str, Any]:
+    """Add a new patient record in memory and return the record.
+
+    The tool rejects a patient with the same first name, last name and date of birth as an existing patient.
+    """
+    first = _clean_text(first_name)
+    last = _clean_text(last_name)
+    phone_text = _clean_text(phone)
+    if first is None or last is None:
+        return _error("invalid_argument", "The first name or the last name is empty. Ask the caller to spell the full name.")
+    if phone_text is None:
+        return _error("invalid_argument", "The phone number is empty. Ask the caller for a phone number.")
+    try:
+        birth = Date.fromisoformat(date_of_birth)
+    except (TypeError, ValueError):
+        return _error(
+            "invalid_date",
+            f"The date of birth '{date_of_birth}' is not in the format YYYY-MM-DD. Send the date as year, month and day.",
+        )
+    if birth > clock.now().date():
+        return _error("invalid_date", "The date of birth is after today. Ask the caller for the date of birth again.")
+    with _lock:
+        state = _store()
+        for patient in state["patients"]:
+            if (
+                patient["first_name"].lower() == first.lower()
+                and patient["last_name"].lower() == last.lower()
+                and patient["date_of_birth"] == birth.isoformat()
+            ):
+                return _error(
+                    "patient_exists",
+                    f"A patient record with this name and date of birth exists. The patient ID is '{patient['patient_id']}'. "
+                    "Use the existing patient ID.",
+                )
+        existing_ids = {patient["patient_id"] for patient in state["patients"]}
+        number = state["next_patient_number"]
+        while f"patient-{number}" in existing_ids:
+            number += 1
+        state["next_patient_number"] = number + 1
+        record = {
+            "patient_id": f"patient-{number}",
+            "first_name": first,
+            "last_name": last,
+            "date_of_birth": birth.isoformat(),
+            "phone": phone_text,
+        }
+        state["patients"].append(record)
+        created = {
+            "patient_id": record["patient_id"],
+            "name": _patient_name(record),
+            "date_of_birth": record["date_of_birth"],
+            "phone": record["phone"],
+        }
+    return {"ok": True, "patient": created}
 
 
 def book_appointment(patient_id: str, slot_id: str, reason: str | None = None) -> dict[str, Any]:

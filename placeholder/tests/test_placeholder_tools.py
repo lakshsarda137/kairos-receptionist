@@ -7,13 +7,19 @@ No test sends a request over the network.
 
 import hashlib
 import json
+from datetime import datetime
 from pathlib import Path
 
 import pytest
 
 from placeholder import tools
+from receptionist import clock
+from receptionist.tools.slots import build_slots
 
 DATA_FOLDER = Path(__file__).resolve().parents[1] / "data"
+
+# 2026-12-14 is a Monday. The fixture sets the clock to this time before the tools load the sample data.
+NOW = datetime(2026, 12, 14, 7, 0)
 
 
 def load_data(file_name):
@@ -28,9 +34,14 @@ def full_name(patient):
     return f"{patient['first_name']} {patient['last_name']}"
 
 
+def expected_slots():
+    """Return the slots with dates, from the slot templates in slots.json and the clock time NOW."""
+    return build_slots(load_data("slots.json"), load_data("office.json")["hours"], NOW)
+
+
 def open_slot_ids():
     taken = {appointment["slot_id"] for appointment in load_data("appointments.json")}
-    return [slot["slot_id"] for slot in load_data("slots.json") if slot["slot_id"] not in taken]
+    return [slot["slot_id"] for slot in expected_slots() if slot["slot_id"] not in taken]
 
 
 def assert_json_encodable(result):
@@ -45,8 +56,9 @@ def assert_error(result, error_code):
 
 
 @pytest.fixture(autouse=True)
-def fresh_store():
-    """Reload the sample data into memory before each test and after each test."""
+def fresh_store(monkeypatch):
+    """Set the clock to NOW. Reload the sample data into memory before each test and after each test."""
+    monkeypatch.setattr(clock, "now", lambda: NOW)
     tools.reset()
     yield
     tools.reset()
@@ -92,7 +104,7 @@ def test_find_patient_by_last_name_returns_every_patient_with_that_last_name():
 def test_find_patient_lists_the_appointments_of_the_patient():
     appointment = load_data("appointments.json")[0]
     patient = next(p for p in load_data("patients.json") if p["patient_id"] == appointment["patient_id"])
-    slot = next(s for s in load_data("slots.json") if s["slot_id"] == appointment["slot_id"])
+    slot = next(s for s in expected_slots() if s["slot_id"] == appointment["slot_id"])
     result = tools.find_patient(name=full_name(patient))
     listed = result["patients"][0]["appointments"]
     assert listed == [
@@ -124,18 +136,18 @@ def test_list_open_slots_returns_every_slot_without_an_appointment():
     result = tools.list_open_slots()
     assert result["ok"] is True
     assert [slot["slot_id"] for slot in result["slots"]] == open_slot_ids()
-    slots_by_id = {slot["slot_id"]: slot for slot in load_data("slots.json")}
+    slots_by_id = {slot["slot_id"]: slot for slot in expected_slots()}
     for slot in result["slots"]:
         assert slot == slots_by_id[slot["slot_id"]]
     assert_json_encodable(result)
 
 
 def test_list_open_slots_for_one_date_returns_only_the_open_slots_on_that_date():
-    first_open = next(s for s in load_data("slots.json") if s["slot_id"] in open_slot_ids())
+    first_open = next(s for s in expected_slots() if s["slot_id"] in open_slot_ids())
     date = first_open["start"][:10]
     expected = [
         slot["slot_id"]
-        for slot in load_data("slots.json")
+        for slot in expected_slots()
         if slot["slot_id"] in open_slot_ids() and slot["start"].startswith(date)
     ]
     result = tools.list_open_slots(date=date)
@@ -145,6 +157,93 @@ def test_list_open_slots_for_one_date_returns_only_the_open_slots_on_that_date()
 
 def test_list_open_slots_with_wrong_date_format_returns_an_error_result():
     assert_error(tools.list_open_slots(date="next Tuesday"), "invalid_date")
+
+
+def test_the_open_slots_start_from_today():
+    starts = [slot["start"] for slot in tools.list_open_slots()["slots"]]
+    assert starts == sorted(starts)
+    # The office is open on Monday NOW, so the first open slot is on the date of NOW.
+    assert starts[0][:10] == NOW.date().isoformat()
+
+
+def test_the_open_slots_move_with_the_date_of_the_clock(monkeypatch):
+    later = datetime(2027, 6, 7, 7, 0)
+    monkeypatch.setattr(clock, "now", lambda: later)
+    tools.reset()
+    starts = [slot["start"] for slot in tools.list_open_slots()["slots"]]
+    assert all(start > later.isoformat() for start in starts)
+    assert starts[0][:10] == later.date().isoformat()
+
+
+def test_a_slot_that_has_started_is_not_listed_and_cannot_be_booked(monkeypatch):
+    first = next(slot for slot in expected_slots() if slot["slot_id"] in open_slot_ids())
+    monkeypatch.setattr(clock, "now", lambda: datetime.fromisoformat(first["start"]))
+    assert first["slot_id"] not in [slot["slot_id"] for slot in tools.list_open_slots()["slots"]]
+    patient_id = load_data("patients.json")[3]["patient_id"]
+    assert_error(tools.book_appointment(patient_id=patient_id, slot_id=first["slot_id"]), "slot_started")
+
+
+# Create a new patient.
+
+NEW_PATIENT = {"first_name": "Ana", "last_name": "Testcaller", "date_of_birth": "1990-05-17", "phone": "555-0199"}
+
+
+def test_create_patient_adds_a_patient_that_find_patient_returns():
+    result = tools.create_patient(**NEW_PATIENT)
+    assert result["ok"] is True
+    patient = result["patient"]
+    assert patient["name"] == "Ana Testcaller"
+    assert patient["date_of_birth"] == "1990-05-17" and patient["phone"] == "555-0199"
+    existing_ids = {item["patient_id"] for item in load_data("patients.json")}
+    assert patient["patient_id"] not in existing_ids
+    found = tools.find_patient(name="ana testcaller")
+    assert [match["patient_id"] for match in found["patients"]] == [patient["patient_id"]]
+    assert_json_encodable(result)
+
+
+def test_a_new_patient_can_book_an_appointment():
+    patient_id = tools.create_patient(**NEW_PATIENT)["patient"]["patient_id"]
+    booked = tools.book_appointment(patient_id=patient_id, slot_id=open_slot_ids()[0], reason="First visit")
+    assert booked["ok"] is True and booked["appointment"]["patient_name"] == "Ana Testcaller"
+
+
+def test_create_patient_gives_each_new_patient_a_new_id():
+    first = tools.create_patient(**NEW_PATIENT)["patient"]["patient_id"]
+    second = tools.create_patient(**{**NEW_PATIENT, "first_name": "Ben"})["patient"]["patient_id"]
+    assert first != second
+
+
+def test_create_patient_for_an_existing_patient_returns_the_existing_patient_id():
+    patient = load_data("patients.json")[0]
+    result = tools.create_patient(
+        first_name=patient["first_name"].upper(),
+        last_name=patient["last_name"],
+        date_of_birth=patient["date_of_birth"],
+        phone="555-0100",
+    )
+    assert_error(result, "patient_exists")
+    assert patient["patient_id"] in result["error"]
+    assert len(tools.find_patient(name=full_name(patient))["patients"]) == 1
+
+
+@pytest.mark.parametrize("field", ["first_name", "last_name", "phone"])
+def test_create_patient_with_an_empty_field_returns_an_error_result(field):
+    assert_error(tools.create_patient(**{**NEW_PATIENT, field: "  "}), "invalid_argument")
+
+
+@pytest.mark.parametrize("date_of_birth", ["17 May 1990", "1990-13-01", ""])
+def test_create_patient_with_a_wrong_date_of_birth_returns_an_error_result(date_of_birth):
+    assert_error(tools.create_patient(**{**NEW_PATIENT, "date_of_birth": date_of_birth}), "invalid_date")
+
+
+def test_create_patient_with_a_date_of_birth_after_today_returns_an_error_result():
+    assert_error(tools.create_patient(**{**NEW_PATIENT, "date_of_birth": "2026-12-15"}), "invalid_date")
+
+
+def test_reset_removes_the_created_patients():
+    tools.create_patient(**NEW_PATIENT)
+    tools.reset()
+    assert_error(tools.find_patient(name="Ana Testcaller"), "unknown_patient")
 
 
 # Book an appointment.
@@ -332,6 +431,7 @@ def test_write_tools_do_not_change_the_data_files_on_disk():
     assert tools.reschedule_appointment(appointment_id=appointments[0]["appointment_id"], new_slot_id=free[1])["ok"]
     assert tools.cancel_appointment(appointment_id=appointments[1]["appointment_id"])["ok"] is True
     assert tools.save_staff_summary(summary="Caller asks for the office manager.")["ok"] is True
+    assert tools.create_patient(**NEW_PATIENT)["ok"] is True
     assert data_file_hashes() == before
 
 

@@ -6,16 +6,21 @@ the JSON files in placeholder/data/. No test sends a request over the network.
 """
 
 import json
+from datetime import datetime
 from pathlib import Path
 
 import pytest
 
 from placeholder import adapter, tools
+from receptionist import clock
 from receptionist.tools import READ, WRITE, Tool, ToolSet
 from receptionist.tools.loader import load_tools
+from receptionist.tools.slots import build_slots
 
 DATA_FOLDER = Path(__file__).resolve().parents[1] / "data"
 ADAPTER_MODULE = "placeholder.adapter"
+# 2026-12-14 is a Monday. The fixture sets the clock to this time before the tools load the sample data.
+NOW = datetime(2026, 12, 14, 7, 0)
 
 EXPECTED_ACCESS = {
     "find_patient": READ,
@@ -25,6 +30,7 @@ EXPECTED_ACCESS = {
     "reschedule_appointment": WRITE,
     "cancel_appointment": WRITE,
     "save_staff_summary": WRITE,
+    "create_patient": WRITE,
 }
 
 
@@ -34,12 +40,14 @@ def load_data(file_name):
 
 def open_slot_ids():
     taken = {appointment["slot_id"] for appointment in load_data("appointments.json")}
-    return [slot["slot_id"] for slot in load_data("slots.json") if slot["slot_id"] not in taken]
+    slots = build_slots(load_data("slots.json"), load_data("office.json")["hours"], NOW)
+    return [slot["slot_id"] for slot in slots if slot["slot_id"] not in taken]
 
 
 @pytest.fixture(autouse=True)
-def fresh_store():
-    """Reload the sample data into memory before each test and after each test."""
+def fresh_store(monkeypatch):
+    """Set the clock to NOW. Reload the sample data into memory before each test and after each test."""
+    monkeypatch.setattr(clock, "now", lambda: NOW)
     tools.reset()
     yield
     tools.reset()
@@ -51,7 +59,7 @@ def test_get_tools_returns_tool_records():
     assert isinstance(ToolSet(records), ToolSet)
 
 
-def test_loader_loads_the_placeholder_adapter_with_the_seven_tools_and_labels():
+def test_loader_loads_the_placeholder_adapter_with_the_eight_tools_and_labels():
     tool_set = load_tools(ADAPTER_MODULE)
     assert sorted(tool_set.names()) == sorted(EXPECTED_ACCESS)
     for name, access in EXPECTED_ACCESS.items():
@@ -107,7 +115,15 @@ async def test_each_tool_is_called_by_name_through_the_tool_set_and_returns_samp
     saved = await tool_set.call("save_staff_summary", {"summary": "Caller asks for the office manager."})
     assert saved["ok"] is True
 
-    for result in (found, slots, info, booked, moved, cancelled, saved):
+    created = await tool_set.call(
+        "create_patient",
+        {"first_name": "Ana", "last_name": "Testcaller", "date_of_birth": "1990-05-17", "phone": "555-0199"},
+    )
+    assert created["ok"] is True
+    new_patient = await tool_set.call("find_patient", {"name": "Ana Testcaller"})
+    assert new_patient["patients"][0]["patient_id"] == created["patient"]["patient_id"]
+
+    for result in (found, slots, info, booked, moved, cancelled, saved, created):
         assert json.loads(json.dumps(result)) == result
 
 

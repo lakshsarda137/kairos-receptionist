@@ -8,6 +8,7 @@ Each fake client returns a response with the shape that the provider documentati
 import asyncio
 import json
 import time
+from datetime import datetime
 from types import SimpleNamespace
 
 import pytest
@@ -20,12 +21,23 @@ from receptionist.backend import (
     ToolResult,
     create_backend_client,
 )
+from receptionist import clock
 from receptionist.backend.bedrock_client import BedrockBackendClient
 from receptionist.backend.openai_client import OpenAIBackendClient
 from receptionist.settings import Settings
 from receptionist.tools.loader import READ, WRITE, Tool, ToolSet
 
 PROMPT = "You book dental appointments. Call the tools to answer."
+
+# 2026-12-14 is a Monday. The fixture sets the clock to this time, so the date sentence is the same in every test.
+NOW = datetime(2026, 12, 14, 9, 30)
+# The backend model client puts the date sentence before the prompt in every request.
+DATED_PROMPT = clock.date_line(NOW) + "\n\n" + PROMPT
+
+
+@pytest.fixture(autouse=True)
+def fixed_clock(monkeypatch):
+    monkeypatch.setattr(clock, "now", lambda: NOW)
 
 CONVERSATION = [
     Message(role="user", text="Hi, what time do you open on Monday?"),
@@ -241,7 +253,7 @@ async def test_openai_request_uses_the_responses_api_function_format():
 
     request = fake.responses.requests[0]
     assert request["model"] == "gpt-5-mini"
-    assert request["instructions"] == PROMPT
+    assert request["instructions"] == DATED_PROMPT
     assert request["parallel_tool_calls"] is True
     assert request["input"] == [
         {"role": "user", "content": "Hi, what time do you open on Monday?"},
@@ -301,7 +313,7 @@ async def test_openai_follow_up_sends_the_model_output_and_one_output_item_per_c
     )
 
     follow_up = fake.responses.requests[1]
-    assert follow_up["instructions"] == PROMPT
+    assert follow_up["instructions"] == DATED_PROMPT
     assert follow_up["tools"] == fake.responses.requests[0]["tools"]
     sent = follow_up["input"]
     # The conversation, then every output item of the first response, then one output item per call.
@@ -345,7 +357,7 @@ async def test_bedrock_request_uses_the_converse_tool_format():
 
     request = fake.requests[0]
     assert request["modelId"] == "openai.gpt-oss-120b-1:0"
-    assert request["system"] == [{"text": PROMPT}]
+    assert request["system"] == [{"text": DATED_PROMPT}]
     assert request["messages"] == [
         {"role": "user", "content": [{"text": "Hi, what time do you open on Monday?"}]},
         {"role": "assistant", "content": [{"text": "Let me check that for you."}]},
@@ -407,7 +419,7 @@ async def test_bedrock_follow_up_sends_all_tool_results_in_one_user_message():
 
     follow_up = fake.requests[1]
     assert follow_up["toolConfig"] == fake.requests[0]["toolConfig"]
-    assert follow_up["system"] == [{"text": PROMPT}]
+    assert follow_up["system"] == [{"text": DATED_PROMPT}]
     messages = follow_up["messages"]
     assert messages[:3] == fake.requests[0]["messages"]
     assert messages[3] == TWO_BEDROCK_CALLS["output"]["message"]
@@ -487,6 +499,51 @@ async def test_duration_ms_records_the_time_of_the_request(provider):
     result = await backend.respond(PROMPT, CONVERSATION, make_tools())
 
     assert 45 <= result.duration_ms < 2000
+
+
+def sent_prompts(provider: str, fake) -> list[str]:
+    """Return the prompt text of each request that the fake client received."""
+    if provider == "openai":
+        return [request["instructions"] for request in fake.responses.requests]
+    return [request["system"][0]["text"] for request in fake.requests]
+
+
+@pytest.mark.parametrize("provider", ["openai", "bedrock"])
+async def test_every_request_states_today_s_date_and_weekday(provider):
+    if provider == "openai":
+        fake = FakeOpenAIClient([TWO_OPENAI_CALLS, [openai_message("We open at 8.")]])
+    else:
+        fake = FakeBedrockClient([TWO_BEDROCK_CALLS, bedrock_response([{"text": "We open at 8."}], "end_turn")])
+    backend = create_backend_client(make_settings(provider), client=fake)
+
+    first = await backend.respond(PROMPT, CONVERSATION, make_tools())
+    await backend.send_tool_results(first, [ToolResult(call_id=call.call_id, output="ok") for call in first.tool_calls])
+
+    prompts = sent_prompts(provider, fake)
+    assert len(prompts) == 2
+    for prompt in prompts:
+        assert prompt.startswith("Today is Monday, 14 December 2026. The date in the format YYYY-MM-DD is 2026-12-14.")
+        assert prompt.endswith(PROMPT)
+
+
+@pytest.mark.parametrize("provider", ["openai", "bedrock"])
+async def test_a_follow_up_request_after_midnight_states_the_new_date(provider, monkeypatch):
+    if provider == "openai":
+        fake = FakeOpenAIClient([TWO_OPENAI_CALLS, [openai_message("We open at 8.")]])
+    else:
+        fake = FakeBedrockClient([TWO_BEDROCK_CALLS, bedrock_response([{"text": "We open at 8."}], "end_turn")])
+    backend = create_backend_client(make_settings(provider), client=fake)
+    monkeypatch.setattr(clock, "now", lambda: datetime(2026, 12, 14, 23, 59))
+    first = await backend.respond(PROMPT, CONVERSATION, make_tools())
+
+    monkeypatch.setattr(clock, "now", lambda: datetime(2026, 12, 15, 0, 1))
+    await backend.send_tool_results(first, [ToolResult(call_id=call.call_id, output="ok") for call in first.tool_calls])
+
+    first_prompt, follow_up_prompt = sent_prompts(provider, fake)
+    assert first_prompt.startswith("Today is Monday, 14 December 2026.")
+    assert follow_up_prompt.startswith("Today is Tuesday, 15 December 2026.")
+    # The result keeps the prompt without the date sentence, so each request adds the current date once.
+    assert follow_up_prompt.count("Today is") == 1
 
 
 @pytest.mark.parametrize("provider", ["openai", "bedrock"])

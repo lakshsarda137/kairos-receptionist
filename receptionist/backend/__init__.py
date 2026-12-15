@@ -19,6 +19,11 @@ Use of a backend client
    The delegation runner then calls client.send_tool_results(result, tool_results).
    send_tool_results() sends the follow-up request and returns a new BackendResult record.
 
+Date in each request
+--------------------
+Each provider module puts the current weekday and date before the prompt of every request.
+dated_prompt() writes the date sentences. The backend model gets no other source of the date.
+
 Time of each request
 --------------------
 Each BackendResult record has duration_ms: the time in milliseconds from the start of the provider
@@ -35,6 +40,7 @@ import importlib
 from dataclasses import dataclass, field
 from typing import Any, Mapping, Protocol, Sequence
 
+from receptionist import clock
 from receptionist.settings import BACKEND_PROVIDERS, Settings, get_settings
 from receptionist.tools.loader import ToolSet
 
@@ -178,6 +184,17 @@ def check_follow_up(provider: str, previous: BackendResult, results: Sequence[To
         problems.append(f"more than one result for the tool call IDs {', '.join(duplicated)}")
     if problems:
         raise ValueError("The tool results do not match the tool calls: " + "; ".join(problems) + ".")
+
+
+def dated_prompt(prompt: str) -> str:
+    """Return the date sentences of clock.date_line(), an empty line and the prompt.
+
+    Each provider module calls dated_prompt() for every request, including each follow-up request.
+    The backend model then knows the weekday and the date, so the backend model can work out a date
+    such as "next Tuesday". A BackendResult record keeps the prompt without the date sentences,
+    so a follow-up request after midnight states the new date once.
+    """
+    return clock.date_line() + "\n\n" + prompt
 
 
 def milliseconds(start: float, end: float) -> float:

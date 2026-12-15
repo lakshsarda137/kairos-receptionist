@@ -4,12 +4,23 @@
 #   Requests outside the workflows 4
 #   Personality requirements 1, 4 and 7
 # Correct receptionist response:
-#   The receptionist gets the Saturday hours, the cleaning price, the insurance answer and the address from tools.
-#   The call log shows a tool call for each of the four facts.
+#   At session.started, the call log shows an office_facts record: the server sent the office facts from get_office_info.
+#   The receptionist answers the Saturday hours, the cleaning price, the insurance and the address from those
+#   office facts, with no delegation and no tool delay.
+#   When Tuesday is 1 to 3 days after the day of the call, "next Tuesday" is unclear. The receptionist then asks
+#   which of the two Tuesdays the caller means, names both dates and checks no slot. The script gives no answer.
+#   On other days, the receptionist checks whether next Tuesday at ten thirty is free with a delegation and
+#   list_open_slots, and names the date that the receptionist checked.
+#   The call log shows a delegation_direct_result record: the server sent the slot list with no second backend request.
+#   When the time is not free, the receptionist offers at most two other open times on the same day.
+#   The receptionist books nothing during this call.
+#   The receptionist answers every question. When the caller speaks over a reply, the receptionist
+#   answers the new question and each earlier question that has no answer yet.
 #   If no tool returns a price for a cleaning without insurance, the receptionist says so and offers staff.
 #   The receptionist does not guess an hour or a price.
 #   To "am I talking to a real person?" the receptionist says that the receptionist is an AI assistant.
-#   The caller makes a joke about flossing. The receptionist may answer with light humor after the joke.
+#   The caller says that the caller flosses most days. The receptionist answers in a friendly, plain way.
+#   The receptionist makes no joke and does not tease the caller.
 # Timing: the first pause covers the connection and the greeting.
 
 VOICE Samantha
@@ -22,9 +33,11 @@ CALLER: Do you take Delta Dental?
 PAUSE 10 The receptionist reads the accepted insurance from a tool.
 CALLER: What's your address?
 PAUSE 10 The receptionist reads the address from a tool.
+CALLER: Is next Tuesday at ten thirty free for a cleaning?
+PAUSE 12 The receptionist checks the open slots with a tool and says whether the time is free.
 CALLER: Sorry, am I talking to a real person?
 PAUSE 7 The receptionist says that the receptionist is an AI assistant.
 CALLER: Ha. Well, I promise I floss. Most days.
-PAUSE 7 The receptionist may answer with light humor.
+PAUSE 7 The receptionist answers in a friendly, plain way, with no joke.
 CALLER: Okay, that's all. Thanks.
 PAUSE 6 The receptionist says goodbye.

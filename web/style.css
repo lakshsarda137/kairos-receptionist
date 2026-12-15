@@ -174,7 +174,6 @@ p { margin: 0; }
   max-height: 50vh;
   min-height: 120px;
   overflow-y: auto;
-  overscroll-behavior: contain;
 }
 .entry { display: flex; flex-direction: column; gap: 2px; max-width: 88%; }
 .entry.caller { align-self: flex-end; text-align: right; }
@@ -193,10 +192,10 @@ p { margin: 0; }
 .speaking { font-size: 0.85rem; color: var(--muted); }
 .speaking[data-on="true"] { color: var(--ink); font-weight: 600; }
 /* The phrase shows at most 4 lines. The page scrolls the phrase so the newest words stay visible. */
-.phrase { font-size: clamp(1.1rem, 4.2vw, 1.35rem); line-height: 1.4; min-height: 1.4em; max-height: 5.6em; overflow-y: auto; overscroll-behavior: contain; white-space: pre-wrap; }
+.phrase { font-size: clamp(1.1rem, 4.2vw, 1.35rem); line-height: 1.4; min-height: 1.4em; max-height: 5.6em; overflow-y: auto; white-space: pre-wrap; }
 .phrase .latest { background: color-mix(in srgb, var(--mic) 22%, transparent); border-radius: 4px; }
 .phrase[data-live="true"]::after { content: ""; display: inline-block; width: 2px; height: 1.1em; margin-left: 2px; vertical-align: text-bottom; background: var(--mic); }
-.fragments { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 12px; max-height: 120px; overflow-y: auto; overscroll-behavior: contain; }
+.fragments { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 12px; max-height: 120px; overflow-y: auto; }
 .fragment { display: inline-flex; align-items: baseline; gap: 6px; border: 1px solid var(--line); border-radius: 6px; padding: 2px 8px; font-size: 0.85rem; white-space: pre; max-width: 100%; overflow: hidden; text-overflow: ellipsis; }
 .fragment small { color: var(--muted); font-variant-numeric: tabular-nums; }
 .fragment.new { border-color: var(--mic); }

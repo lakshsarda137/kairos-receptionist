@@ -28,6 +28,7 @@ from receptionist.backend import (
     ToolCall,
     ToolResult,
     check_follow_up,
+    dated_prompt,
     milliseconds,
 )
 from receptionist.settings import Settings
@@ -95,7 +96,7 @@ class OpenAIBackendClient:
         return await self._send(previous.prompt, previous.tools or ToolSet([]), items)
 
     async def _send(self, prompt: str, tools: ToolSet, items: list[Any]) -> BackendResult:
-        request: dict[str, Any] = {"model": self.model, "instructions": prompt, "input": items}
+        request: dict[str, Any] = {"model": self.model, "instructions": dated_prompt(prompt), "input": items}
         if len(tools):
             request["tools"] = [tool_description(tool) for tool in tools]
             # The default value is true. The request states the value, so a later default change does not
