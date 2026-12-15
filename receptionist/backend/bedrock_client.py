@@ -145,6 +145,7 @@ class BedrockBackendClient:
         output_message = as_mapping(as_mapping(response.get("output", {})).get("message"))
         content = list(output_message.get("content") or [])
         latency = as_mapping(response.get("metrics") or {}).get("latencyMs")
+        usage = as_mapping(response.get("usage") or {})
 
         return BackendResult(
             text="".join(block["text"] for block in content if "text" in block),
@@ -154,6 +155,8 @@ class BedrockBackendClient:
             duration_ms=duration_ms,
             provider_latency_ms=float(latency) if latency is not None else None,
             stop_reason=response.get("stopReason"),
+            input_tokens=usage.get("inputTokens"),
+            output_tokens=usage.get("outputTokens"),
             prompt=prompt,
             tools=tools,
             # The client-side tool use guide appends the assistant message before the follow-up request.

@@ -32,6 +32,14 @@ PRD runs from the delegation event to the result that the server sends. The dele
 write duration_ms to the call log, so the call log shows the part of the tool delay that the backend
 model caused. The Bedrock response also reports metrics.latencyMs; the record stores the value in
 provider_latency_ms. The OpenAI response reports no latency value, so provider_latency_ms is None.
+
+Tokens of each request
+----------------------
+Each BackendResult record has input_tokens, output_tokens and reasoning_tokens from the usage field
+of the provider response. The OpenAI Responses API reports usage.input_tokens, usage.output_tokens
+and usage.output_tokens_details.reasoning_tokens. The output tokens include the reasoning tokens.
+The Bedrock Converse API reports usage.inputTokens and usage.outputTokens and no reasoning tokens, so
+reasoning_tokens is None for Bedrock. A value is None when the response has no usage field.
 """
 
 from __future__ import annotations
@@ -103,6 +111,7 @@ class BackendResult:
     duration_ms is the time of the provider request in milliseconds, measured by the server clock.
     provider_latency_ms is the latency that the provider reported, or None.
     stop_reason is the stop reason that the provider reported, or None.
+    input_tokens, output_tokens and reasoning_tokens are the token counts that the provider reported, or None.
 
     The fields prompt, tools and exchange store the request for send_tool_results().
     exchange holds the provider-format conversation items, followed by the output items of the response.
@@ -115,6 +124,9 @@ class BackendResult:
     duration_ms: float
     provider_latency_ms: float | None = None
     stop_reason: str | None = None
+    input_tokens: int | None = None
+    output_tokens: int | None = None
+    reasoning_tokens: int | None = None
     prompt: str = field(default="", repr=False, compare=False)
     tools: ToolSet | None = field(default=None, repr=False, compare=False)
     exchange: tuple[Any, ...] = field(default=(), repr=False, compare=False)

@@ -6,6 +6,7 @@ Each fake client returns a response with the shape that the provider documentati
 """
 
 import asyncio
+import dataclasses
 import json
 import time
 from datetime import datetime
@@ -270,6 +271,27 @@ async def test_openai_request_uses_the_responses_api_function_format():
     assert [tool["name"] for tool in request["tools"]] == ["get_hours", "find_slots", "book_slot"]
 
 
+async def test_openai_request_sends_reasoning_effort_none_by_default():
+    fake = FakeOpenAIClient([TWO_OPENAI_CALLS])
+    backend = OpenAIBackendClient(make_settings("openai"), client=fake)
+
+    await backend.respond(PROMPT, CONVERSATION, make_tools())
+
+    assert fake.responses.requests[0]["reasoning"] == {"effort": "none"}
+
+
+async def test_openai_request_and_follow_up_send_the_reasoning_effort_setting():
+    fake = FakeOpenAIClient([TWO_OPENAI_CALLS, [openai_message("Done.")]])
+    settings = dataclasses.replace(make_settings("openai"), openai_reasoning_effort="low")
+    backend = OpenAIBackendClient(settings, client=fake)
+
+    first = await backend.respond(PROMPT, CONVERSATION, make_tools())
+    results = [ToolResult(call_id=tool_call.call_id, output={"ok": True}) for tool_call in first.tool_calls]
+    await backend.send_tool_results(first, results)
+
+    assert [request["reasoning"] for request in fake.responses.requests] == [{"effort": "low"}, {"effort": "low"}]
+
+
 async def test_openai_response_with_several_function_calls_returns_each_call():
     backend = OpenAIBackendClient(make_settings("openai"), client=FakeOpenAIClient([TWO_OPENAI_CALLS]))
 
@@ -286,6 +308,32 @@ async def test_openai_response_with_several_function_calls_returns_each_call():
     )
     assert result.model == "gpt-5-mini"
     assert result.duration_ms >= 0
+
+
+async def test_openai_response_returns_the_token_counts_of_the_usage_field():
+    fake = FakeOpenAIClient([[openai_message("We open at 8 in the morning.")]])
+    usage = SimpleNamespace(
+        input_tokens=900, output_tokens=75, output_tokens_details=SimpleNamespace(reasoning_tokens=60), total_tokens=975
+    )
+
+    async def create(**request):
+        return SimpleNamespace(id="resp_1", output=fake.responses.outputs.pop(0), usage=usage)
+
+    fake.responses.create = create
+    backend = OpenAIBackendClient(make_settings("openai"), client=fake)
+
+    result = await backend.respond(PROMPT, CONVERSATION, make_tools())
+
+    assert (result.input_tokens, result.output_tokens, result.reasoning_tokens) == (900, 75, 60)
+
+
+async def test_openai_response_without_usage_returns_no_token_counts():
+    fake = FakeOpenAIClient([[openai_message("We open at 8 in the morning.")]])
+    backend = OpenAIBackendClient(make_settings("openai"), client=fake)
+
+    result = await backend.respond(PROMPT, CONVERSATION, make_tools())
+
+    assert (result.input_tokens, result.output_tokens, result.reasoning_tokens) == (None, None, None)
 
 
 async def test_openai_text_reply_returns_text_and_no_tool_calls():
@@ -401,6 +449,8 @@ async def test_bedrock_text_reply_returns_text_and_no_tool_calls():
     assert result.text == "We open at 8 in the morning."
     assert result.tool_calls == ()
     assert result.stop_reason == "end_turn"
+    # bedrock_response() reports 120 input tokens and 40 output tokens. Bedrock reports no reasoning tokens.
+    assert (result.input_tokens, result.output_tokens, result.reasoning_tokens) == (120, 40, None)
 
 
 async def test_bedrock_follow_up_sends_all_tool_results_in_one_user_message():

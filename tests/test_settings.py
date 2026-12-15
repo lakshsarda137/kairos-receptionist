@@ -13,6 +13,7 @@ AWS_PROFILE=work
 AWS_REGION=eu-west-1
 BEDROCK_BACKEND_MODEL=openai.gpt-oss-120b-1:0
 OPENAI_BACKEND_MODEL=gpt-6-luna
+OPENAI_REASONING_EFFORT=low
 TOOL_ADAPTER=placeholder.adapter
 WORKFLOW_FOLDER=placeholder/workflows
 """
@@ -36,6 +37,7 @@ def test_reads_every_setting(tmp_path):
         openai_backend_model="gpt-6-luna",
         tool_adapter="placeholder.adapter",
         workflow_folder="placeholder/workflows",
+        openai_reasoning_effort="low",
     )
 
 
@@ -45,6 +47,29 @@ def test_optional_settings_use_defaults(tmp_path):
     assert result.backend_provider == "openai"
     assert result.tool_adapter == "placeholder.adapter"
     assert result.workflow_folder == "placeholder/workflows"
+    assert result.openai_reasoning_effort == "none"
+
+
+def test_reasoning_effort_is_read_in_lower_case(tmp_path):
+    text = "OPENAI_API_KEY=sk-test\nOPENAI_BACKEND_MODEL=gpt-6-luna\nOPENAI_REASONING_EFFORT=Medium\n"
+    result = load_settings(write_env(tmp_path, text), environ={})
+    assert result.openai_reasoning_effort == "medium"
+
+
+def test_unknown_reasoning_effort_names_the_setting(tmp_path):
+    text = "OPENAI_API_KEY=sk-test\nOPENAI_BACKEND_MODEL=gpt-6-luna\nOPENAI_REASONING_EFFORT=fastest\n"
+    with pytest.raises(MissingSettingError, match="OPENAI_REASONING_EFFORT"):
+        load_settings(write_env(tmp_path, text), environ={})
+
+
+def test_settings_without_a_reasoning_effort_use_none():
+    """Tests and other code that build a Settings record without the field get the default "none"."""
+    result = Settings(
+        openai_api_key="sk-test", live_model="gpt-live-1.1", backend_provider="openai", aws_profile="default",
+        aws_region="", bedrock_backend_model="", openai_backend_model="gpt-6-luna",
+        tool_adapter="placeholder.adapter", workflow_folder="placeholder/workflows",
+    )
+    assert result.openai_reasoning_effort == "none"
 
 
 def test_env_file_value_takes_precedence_over_environment_variable(tmp_path):

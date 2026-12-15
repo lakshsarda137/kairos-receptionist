@@ -76,6 +76,7 @@ class OpenAIBackendClient:
 
     def __init__(self, settings: Settings, client: Any = None) -> None:
         self.model = settings.openai_backend_model
+        self.reasoning_effort = settings.openai_reasoning_effort
         if client is None:
             # The import is here, so a Bedrock-only setup does not import the OpenAI client.
             from openai import AsyncOpenAI
@@ -96,7 +97,13 @@ class OpenAIBackendClient:
         return await self._send(previous.prompt, previous.tools or ToolSet([]), items)
 
     async def _send(self, prompt: str, tools: ToolSet, items: list[Any]) -> BackendResult:
-        request: dict[str, Any] = {"model": self.model, "instructions": dated_prompt(prompt), "input": items}
+        request: dict[str, Any] = {
+            "model": self.model,
+            "instructions": dated_prompt(prompt),
+            "input": items,
+            # OPENAI_REASONING_EFFORT in .env. Every request of a delegation, the follow-up requests too, sends the same value.
+            "reasoning": {"effort": self.reasoning_effort},
+        }
         if len(tools):
             request["tools"] = [tool_description(tool) for tool in tools]
             # The default value is true. The request states the value, so a later default change does not
@@ -108,6 +115,7 @@ class OpenAIBackendClient:
         duration_ms = milliseconds(start, time.perf_counter())
 
         output = list(getattr(response, "output", None) or [])
+        usage = getattr(response, "usage", None)
         return BackendResult(
             text=read_text(output),
             tool_calls=read_tool_calls(output),
@@ -116,6 +124,9 @@ class OpenAIBackendClient:
             duration_ms=duration_ms,
             provider_latency_ms=None,
             stop_reason=None,
+            input_tokens=getattr(usage, "input_tokens", None),
+            output_tokens=getattr(usage, "output_tokens", None),
+            reasoning_tokens=getattr(getattr(usage, "output_tokens_details", None), "reasoning_tokens", None),
             prompt=prompt,
             tools=tools,
             # The function calling guide appends the output items unchanged before the follow-up request.

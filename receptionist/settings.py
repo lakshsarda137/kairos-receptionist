@@ -17,6 +17,11 @@ ENV_FILE = PROJECT_FOLDER / ".env"
 
 BACKEND_PROVIDERS = ("openai", "bedrock")
 
+# The reasoning effort values of the installed OpenAI Python package (openai/types/shared/reasoning_effort.py).
+# A model accepts only some of the values. The OpenAI models page lists "none" for gpt-6-luna.
+REASONING_EFFORTS = ("none", "minimal", "low", "medium", "high", "xhigh", "max")
+DEFAULT_REASONING_EFFORT = "none"
+
 
 class MissingSettingError(Exception):
     """A required setting is missing or has a value that the code does not accept."""
@@ -34,6 +39,8 @@ class Settings:
     openai_backend_model: str
     tool_adapter: str
     workflow_folder: str
+    # The reasoning effort of each request to the OpenAI backend model. The Bedrock backend does not use the value.
+    openai_reasoning_effort: str = DEFAULT_REASONING_EFFORT
 
 
 def load_settings(env_file: Path, environ: Mapping[str, str] | None = None) -> Settings:
@@ -66,6 +73,12 @@ def load_settings(env_file: Path, environ: Mapping[str, str] | None = None) -> S
             f"The setting BACKEND_PROVIDER is '{provider}'. The accepted values are: {', '.join(BACKEND_PROVIDERS)}."
         )
 
+    reasoning_effort = read("OPENAI_REASONING_EFFORT", DEFAULT_REASONING_EFFORT).lower()
+    if reasoning_effort not in REASONING_EFFORTS:
+        raise MissingSettingError(
+            f"The setting OPENAI_REASONING_EFFORT is '{reasoning_effort}'. The accepted values are: {', '.join(REASONING_EFFORTS)}."
+        )
+
     if provider == "openai":
         openai_backend_model = require("OPENAI_BACKEND_MODEL", "BACKEND_PROVIDER=openai needs a backend model name.")
         bedrock_backend_model = read("BEDROCK_BACKEND_MODEL")
@@ -85,6 +98,7 @@ def load_settings(env_file: Path, environ: Mapping[str, str] | None = None) -> S
         openai_backend_model=openai_backend_model,
         tool_adapter=read("TOOL_ADAPTER", "placeholder.adapter"),
         workflow_folder=read("WORKFLOW_FOLDER", "placeholder/workflows"),
+        openai_reasoning_effort=reasoning_effort,
     )
 
 

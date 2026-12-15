@@ -19,7 +19,7 @@ turn by turn:
   waits for the result, and adds the result text to the transcript as the receptionist line.
   In a real call, GPT-Live speaks the result in GPT-Live's own words.
 
-The script prints each line, the backend requests and the tool calls of each delegation. The
+The script prints each line, the backend requests with the time and the token counts, and the tool calls of each delegation. The
 script exits with code 0 when Maria Gonzalez has one more appointment at the end than at the
 start, and with code 1 otherwise.
 """
@@ -143,7 +143,11 @@ def print_delegation(call, delegation_id: str) -> None:
         if record.get("delegation_id") != delegation_id:
             continue
         if record["record"] == "delegation_backend":
-            print(f"{'':>14}[backend {record['step']}, {record['duration_ms']:.0f} ms, tool calls: {record['tool_calls']}]")
+            print(
+                f"{'':>14}[backend {record['step']}, {record['duration_ms']:.0f} ms, "
+                f"tokens in {record.get('input_tokens')}, out {record.get('output_tokens')}, "
+                f"reasoning {record.get('reasoning_tokens')}, tool calls: {record['tool_calls']}]"
+            )
         elif record["record"] in ("delegation_tool", "delegation_write"):
             details = {key: record[key] for key in ("tool", "action", "is_error") if key in record}
             print(f"{'':>14}[{record['record']}: {details}]")

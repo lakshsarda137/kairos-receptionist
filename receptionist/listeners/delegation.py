@@ -360,7 +360,7 @@ def _workflow_tools(selected: SelectedWorkflow) -> ToolSet:
 
 
 async def _request(call, delegation_id: str, step: str, request: Awaitable[BackendResult]) -> BackendResult:
-    """Wait for one backend request. Write the time of the request, the requested tool names and the arguments to the call log.
+    """Wait for one backend request. Write the time, the token counts, the requested tool names and the arguments to the call log.
 
     tool_arguments has one argument dict for each name in tool_calls, in the same order.
     The replay tests (replay/saved_call.py) read the arguments and call each tool with the saved arguments.
@@ -369,6 +369,7 @@ async def _request(call, delegation_id: str, step: str, request: Awaitable[Backe
     write_record(
         call, "delegation_backend", delegation_id=delegation_id, step=step, provider=result.provider,
         model=result.model, duration_ms=round(result.duration_ms, 1), provider_latency_ms=result.provider_latency_ms,
+        input_tokens=result.input_tokens, output_tokens=result.output_tokens, reasoning_tokens=result.reasoning_tokens,
         tool_calls=[tool_call.name for tool_call in result.tool_calls],
         tool_arguments=[dict(tool_call.arguments) for tool_call in result.tool_calls],
     )
