@@ -41,6 +41,7 @@ from receptionist.backend import (
     as_mapping,
     check_follow_up,
     dated_prompt,
+    first_answer,
     milliseconds,
 )
 from receptionist.settings import Settings
@@ -138,8 +139,9 @@ class BedrockBackendClient:
         start = time.perf_counter()
         # boto3 sends the request and waits for the response. A worker thread runs the boto3 call,
         # so the wait does not stop other tasks on the event loop.
-        response = await asyncio.to_thread(self.client.converse, **request)
+        answer = await first_answer(lambda: asyncio.to_thread(self.client.converse, **request))
         duration_ms = milliseconds(start, time.perf_counter())
+        response = answer.value
 
         response = as_mapping(response)
         output_message = as_mapping(as_mapping(response.get("output", {})).get("message"))
@@ -157,6 +159,8 @@ class BedrockBackendClient:
             stop_reason=response.get("stopReason"),
             input_tokens=usage.get("inputTokens"),
             output_tokens=usage.get("outputTokens"),
+            requests_sent=answer.requests_sent,
+            answer_from=answer.answer_from,
             prompt=prompt,
             tools=tools,
             # The client-side tool use guide appends the assistant message before the follow-up request.

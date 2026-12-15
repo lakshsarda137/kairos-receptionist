@@ -29,8 +29,12 @@ from receptionist.backend import (
     ToolResult,
     check_follow_up,
     dated_prompt,
+    first_answer,
     milliseconds,
 )
+
+# The HTTP response header with the processing time at OpenAI in milliseconds.
+PROCESSING_HEADER = "openai-processing-ms"
 from receptionist.settings import Settings
 from receptionist.tools.loader import Tool, ToolSet
 
@@ -111,8 +115,11 @@ class OpenAIBackendClient:
             request["parallel_tool_calls"] = True
 
         start = time.perf_counter()
-        response = await self.client.responses.create(**request)
+        # with_raw_response returns the HTTP headers and the parsed response. The headers hold the processing time.
+        answer = await first_answer(lambda: self.client.responses.with_raw_response.create(**request))
         duration_ms = milliseconds(start, time.perf_counter())
+        raw = answer.value
+        response = raw.parse()
 
         output = list(getattr(response, "output", None) or [])
         usage = getattr(response, "usage", None)
@@ -122,16 +129,27 @@ class OpenAIBackendClient:
             provider=PROVIDER,
             model=self.model,
             duration_ms=duration_ms,
-            provider_latency_ms=None,
+            provider_latency_ms=processing_ms(raw.headers),
             stop_reason=None,
             input_tokens=getattr(usage, "input_tokens", None),
             output_tokens=getattr(usage, "output_tokens", None),
             reasoning_tokens=getattr(getattr(usage, "output_tokens_details", None), "reasoning_tokens", None),
+            requests_sent=answer.requests_sent,
+            answer_from=answer.answer_from,
             prompt=prompt,
             tools=tools,
             # The function calling guide appends the output items unchanged before the follow-up request.
             exchange=(*items, *output),
         )
+
+
+def processing_ms(headers: Any) -> float | None:
+    """Return the value of the openai-processing-ms header as a number, or None when the header is missing or not a number."""
+    value = headers.get(PROCESSING_HEADER) if headers is not None else None
+    try:
+        return float(value) if value is not None else None
+    except ValueError:
+        return None
 
 
 def read_text(output: list[Any]) -> str:

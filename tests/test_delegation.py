@@ -1026,3 +1026,106 @@ async def test_choosing_the_current_workflow_without_text_still_gets_a_follow_up
 
     assert len(backend.requests) == count + 2
     assert [message["content"] for message in call.sideband.results_for("item_2")] == ["Which day would you like?"]
+
+
+# ---------------------------------------------------------------- the reading starts with the confirmation question
+
+
+async def test_speech_before_the_confirmation_question_is_not_the_reading(backend):
+    """The receptionist says "One moment." and the caller says yes while the backend model still writes the question."""
+    blocked = Block()
+    backend.add(
+        select("book_appointment"),
+        calls(("find_patient", {"name": PATIENT_NAME}), ("list_open_slots", {})),
+        calls(("book_appointment", BOOKING)),
+        blocked,
+        # Delegation item_2 runs while delegation item_1 waits at the block.
+        calls(("book_appointment", BOOKING)),
+        say("Please say yes to the details first."),
+        # Delegation item_1 continues after the block.
+        say(READING),
+    )
+    call = make_call()
+    await start(call)
+    await feed(call, receptionist("Hello, how can I help?"), caller(f"Hi, this is {PATIENT_NAME}. Book a cleaning at the first open time."))
+    await feed(call, delegation_created("item_1"))
+    await wait_until(lambda: delegation.pending_write(call) is not None)
+    await feed(call, receptionist("One moment."), caller(" Yes, please book it."), delegation_created("item_2"))
+    await wait_until(lambda: call.sideband.results_for("item_2"))
+
+    # The server has not sent the question of item_1, so "One moment." is not the reading.
+    assert slot_is_open(FIRST_SLOT)
+    blocked.event.set()
+    await settle(call)
+    assert [message["content"] for message in call.sideband.results_for("item_1")] == [READING]
+
+    backend.add(calls(("book_appointment", BOOKING)), say("You're booked."))
+    await feed(call, receptionist(READING), caller(" Yes."), delegation_created("item_3"))
+    await settle(call)
+
+    assert not slot_is_open(FIRST_SLOT)
+    records = read_records(call_log.log_path(call))
+    writes = [(r["action"], r["delegation_id"]) for r in records if r["record"] == "delegation_write"]
+    assert writes == [("stored", "item_1"), ("waiting", "item_2"), ("ran", "item_3")]
+
+
+async def test_the_prompt_of_a_waiting_write_says_that_only_a_clear_yes_counts(backend):
+    call = make_call()
+    await start(call)
+    await first_booking_request(call, backend)
+    backend.add(say("Shall I book the visit?"))
+    await feed(call, receptionist(READING), caller(" Great, thank you. Bye."), delegation_created("item_2"))
+    await settle(call)
+
+    prompt = backend.requests[-1]["prompt"]
+    assert "Only a clear yes" in prompt
+    assert "A thank-you or a goodbye is not a yes" in prompt
+    assert "ask the caller again" in prompt
+
+
+# ---------------------------------------------------------------- a second request after a slow backend request
+
+
+def openai_tool_calls(number):
+    return [
+        SimpleNamespace(type="function_call", id=f"fc_{number}_1", call_id=f"call_{number}_1", name=SELECT,
+                        arguments=json.dumps({"workflow": "office_questions"})),
+        SimpleNamespace(type="function_call", id=f"fc_{number}_2", call_id=f"call_{number}_2", name="get_office_info",
+                        arguments=json.dumps({"topic": "hours"})),
+    ]
+
+
+async def test_a_slow_backend_request_sent_twice_runs_each_tool_once(monkeypatch):
+    from receptionist import backend as backend_module
+    from receptionist.backend.openai_client import OpenAIBackendClient
+
+    monkeypatch.setattr(backend_module, "SECOND_REQUEST_AFTER_SECONDS", 0.05)
+    sent = []
+
+    async def create(**request):
+        number = len(sent) + 1
+        sent.append(request)
+        # The first request answers after the second request. The answer of the second request is used.
+        await asyncio.sleep(0.3 if number == 1 else 0.0)
+        response = SimpleNamespace(id=f"resp_{number}", output=openai_tool_calls(number), usage=None)
+        return SimpleNamespace(parse=lambda: response, headers={"openai-processing-ms": str(100 * number)})
+
+    sdk = SimpleNamespace(responses=SimpleNamespace(with_raw_response=SimpleNamespace(create=create)))
+    settings = Settings(
+        openai_api_key="test-key-not-real", live_model="gpt-live-1.1", backend_provider="openai", aws_profile="default",
+        aws_region="", bedrock_backend_model="", openai_backend_model="gpt-6-luna",
+    )
+    monkeypatch.setattr(delegation, "backend_client", OpenAIBackendClient(settings, client=sdk))
+    call = make_call()
+    await start(call)
+    await feed(call, caller("When are you open?"), delegation_created("item_1"))
+    await settle(call)
+    await asyncio.sleep(0.4)
+
+    assert len(sent) == 2
+    assert sent[0] == sent[1]
+    records = read_records(call_log.log_path(call))
+    assert [r["tool"] for r in records if r["record"] == "delegation_tool"] == ["get_office_info"]
+    [backend_record] = [r for r in records if r["record"] == "delegation_backend"]
+    assert (backend_record["requests_sent"], backend_record["answer_from"]) == (2, 2)
+    assert backend_record["provider_latency_ms"] == 200.0

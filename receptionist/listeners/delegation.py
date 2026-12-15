@@ -81,7 +81,7 @@ from receptionist.listeners import delays
 from receptionist.listeners.call_log import write_record
 from receptionist.listeners.transcript import read_transcript
 from receptionist.tool_text import MAX_CONTENT_CHARACTERS, result_text, split_content
-from receptionist.pending_writes import RUN, STORE, WAIT, PendingWrites, confirmation_request, waiting_result
+from receptionist.pending_writes import RUN, STORE, WAIT, PendingWrite, PendingWrites, confirmation_request, waiting_result
 from receptionist.tools import READ, Tool, ToolSet
 from receptionist.workflows import SelectedWorkflow, WorkflowSet
 
@@ -139,7 +139,10 @@ MAX_EARLIER_RESULTS_CHARACTERS = 6000
 
 PENDING_NOTE = (
     "A write waits for the caller's yes: {tool} with the arguments {arguments}. "
-    "When the caller says yes to the details, call {tool} again with the same arguments."
+    "Only a clear yes to the details counts, such as \"yes\" or \"yes, please\". "
+    "When the caller says a clear yes after the reading of the details, call {tool} again with the same arguments. "
+    "A thank-you or a goodbye is not a yes. For any answer that is not a clear yes, do not call {tool}. "
+    "Read the details and ask the caller again to say yes."
 )
 
 # GPT-Live speaks a commentary message in GPT-Live's own words. The texts below are for the error cases.
@@ -199,6 +202,9 @@ class _CallState:
     caller_characters: int = 0
     # Each tool call of the call, other than choose_workflow, with the arguments and the result, oldest first.
     tool_history: list[dict] = field(default_factory=list)
+    # The delegations whose write call got STORE or WAIT, with the stored write. The result of each such
+    # delegation is a confirmation question. send_result() saves the reading mark before the server sends the question.
+    asking_for_yes: dict[str, PendingWrite] = field(default_factory=dict)
 
 
 def _state(call) -> _CallState:
@@ -370,6 +376,7 @@ async def _request(call, delegation_id: str, step: str, request: Awaitable[Backe
         call, "delegation_backend", delegation_id=delegation_id, step=step, provider=result.provider,
         model=result.model, duration_ms=round(result.duration_ms, 1), provider_latency_ms=result.provider_latency_ms,
         input_tokens=result.input_tokens, output_tokens=result.output_tokens, reasoning_tokens=result.reasoning_tokens,
+        requests_sent=result.requests_sent, answer_from=result.answer_from,
         tool_calls=[tool_call.name for tool_call in result.tool_calls],
         tool_arguments=[dict(tool_call.arguments) for tool_call in result.tool_calls],
     )
@@ -470,6 +477,8 @@ async def _run_tool_call(
         if check.replaced is not None:
             _record_discard(call, delegation_id, check.replaced, reason="the details changed")
             _cancel_older(call, state, delegation_id, number)
+        if check.action in (STORE, WAIT):
+            state.asking_for_yes[delegation_id] = check.write
         if check.action == STORE:
             write_record(call, "delegation_write", action="stored", delegation_id=delegation_id, tool=name, arguments=dict(arguments))
             return ToolResult(call_id=tool_call.call_id, output=confirmation_request(name, arguments))
@@ -608,6 +617,10 @@ async def send_result(call, delegation_id: str, text: str) -> None:
         log.warning("Call %s: delegation %s has a result, but the sideband is not open", call.session_id, delegation_id)
         write_record(call, "delegation_error", delegation_id=delegation_id, error="the sideband is not open")
         return
+    question_for = _state(call).asking_for_yes.pop(delegation_id, None)
+    if question_for is not None:
+        # The result asks the caller for the yes. Receptionist speech after this moment can be the reading.
+        _state(call).pending.question_sent(question_for, read_transcript(call))
     parts = split_content(text)
     for index, part in enumerate(parts, start=1):
         try:
@@ -631,6 +644,7 @@ async def _run(call, delegation_id: str, number: int) -> None:
     try:
         text = await _answer(call, state, delegation_id, number)
     except asyncio.CancelledError:
+        state.asking_for_yes.pop(delegation_id, None)
         write_record(call, "delegation_cancelled", delegation_id=delegation_id)
         log.info("Call %s: delegation %s cancelled", call.session_id, delegation_id)
         raise
@@ -638,6 +652,8 @@ async def _run(call, delegation_id: str, number: int) -> None:
         # The message of a provider error can repeat part of the API key, so the log gets only the error type.
         log.error("Call %s: delegation %s failed: %s", call.session_id, delegation_id, type(error).__name__)
         write_record(call, "delegation_error", delegation_id=delegation_id, error=type(error).__name__)
+        # The error text is not a confirmation question.
+        state.asking_for_yes.pop(delegation_id, None)
         text = ERROR_TEXT
     await send_result(call, delegation_id, text)
 

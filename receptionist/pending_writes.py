@@ -22,11 +22,18 @@ Caller speech after the reading
 -------------------------------
 The transcript listener (receptionist/listeners/transcript.py) joins consecutive transcript deltas
 of one speaker into one entry. A delta of the other speaker starts a new entry.
-At the time of the store, mark_transcript() saves the number of entries and the length of the last entry.
-The reading of the details is receptionist speech after the mark: a new receptionist entry, or new
-text in a receptionist entry that was the last entry at the mark.
+The reading of the details can start only after the server sends the confirmation question: the
+result of a delegation whose write call got STORE or WAIT. Receptionist speech between the store and
+the question, such as "One moment.", is not the reading. Before the server sends the question, the
+delegation runner calls question_sent(). question_sent() saves the reading mark with
+mark_transcript(): the number of entries and the length of the last entry. Only the first question
+for a stored write saves the mark, so a later question cannot move the mark past a yes.
+The reading of the details is receptionist speech after the reading mark: a new receptionist entry,
+or new text in a receptionist entry that was the last entry at the mark.
 caller_spoke_after_reading() returns True when a caller entry starts after the reading.
 Text that the caller adds to the caller entry of the request does not count.
+The confirmation check does not decide whether the caller's speech is a yes. The backend model
+decides: the backend model calls the write again only after a clear yes.
 
 The PendingWrites record holds at most one stored write. The delegation runner
 (receptionist/listeners/delegation.py) keeps one PendingWrites record for each call.
@@ -34,6 +41,7 @@ The PendingWrites record holds at most one stored write. The delegation runner
 
 from __future__ import annotations
 
+import dataclasses
 import json
 from dataclasses import dataclass, field
 from typing import Any, Mapping, Sequence
@@ -109,12 +117,17 @@ def same_details(first: Mapping[str, Any], second: Mapping[str, Any]) -> bool:
 
 @dataclass(frozen=True)
 class PendingWrite:
-    """One stored write: the tool name, the arguments, the delegation of the first request and the transcript mark."""
+    """One stored write: the tool name, the arguments, the delegation of the first request and the transcript marks.
+
+    mark is the transcript mark at the store. reading_mark is the transcript mark when the server sent
+    the first confirmation question, or None before the first question.
+    """
 
     tool_name: str
     arguments: dict[str, Any]
     delegation_id: str
     mark: TranscriptMark
+    reading_mark: TranscriptMark | None = None
 
 
 @dataclass(frozen=True)
@@ -148,7 +161,8 @@ class PendingWrites:
 
         STORE: no write was stored, or the stored write has a different tool or different details.
         The request becomes the stored write. A different stored write is discarded and returned in replaced.
-        RUN: the request matches the stored write, and the caller spoke after the reading of the details.
+        RUN: the request matches the stored write, the server sent the confirmation question, and the caller
+        spoke after the reading of the details.
         The stored write is removed, so a second request cannot run the same write again.
         WAIT: the request matches the stored write, but the caller has not spoken after the reading.
         The stored write and the mark of the stored write stay.
@@ -157,7 +171,7 @@ class PendingWrites:
         """
         stored = self.current
         if stored is not None and stored.tool_name == tool_name and same_details(stored.arguments, arguments):
-            if caller_spoke_after_reading(transcript, stored.mark):
+            if stored.reading_mark is not None and caller_spoke_after_reading(transcript, stored.reading_mark):
                 self.current = None
                 return WriteCheck(action=RUN, write=stored)
             return WriteCheck(action=WAIT, write=stored)
@@ -169,6 +183,22 @@ class PendingWrites:
         )
         self.current = new
         return WriteCheck(action=STORE, write=new, replaced=stored)
+
+    def question_sent(self, write: PendingWrite, transcript: Sequence[Mapping[str, Any]]) -> bool:
+        """Save the reading mark of the stored write before the server sends the confirmation question for write.
+
+        write is the stored write that the question is about. The mark is saved only when write is still the
+        stored write and the stored write has no reading mark yet. Returns True when question_sent() saved the mark.
+        """
+        stored = self.current
+        if stored is None or stored.reading_mark is not None:
+            return False
+        if stored.delegation_id != write.delegation_id or stored.tool_name != write.tool_name:
+            return False
+        if not same_details(stored.arguments, write.arguments):
+            return False
+        self.current = dataclasses.replace(stored, reading_mark=mark_transcript(transcript))
+        return True
 
     def discard(self) -> PendingWrite | None:
         """Remove the stored write. Return the removed write, or None when no write was stored."""

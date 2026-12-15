@@ -114,7 +114,8 @@ def test_the_first_request_is_stored_and_not_run():
 def test_the_same_request_after_new_caller_speech_runs_the_stored_arguments():
     writes = PendingWrites()
     transcript = request_transcript()
-    writes.check("book_appointment", BOOKING, "item_1", transcript)
+    stored = writes.check("book_appointment", BOOKING, "item_1", transcript).write
+    writes.question_sent(stored, transcript)
     same_with_other_spacing = {**BOOKING, "reason": "cleaning "}
     check = writes.check("book_appointment", same_with_other_spacing, "item_2", with_yes(with_reading(transcript)))
     assert check.action == RUN
@@ -126,12 +127,61 @@ def test_the_same_request_after_new_caller_speech_runs_the_stored_arguments():
 def test_the_same_request_without_new_caller_speech_waits():
     writes = PendingWrites()
     transcript = request_transcript()
-    writes.check("book_appointment", BOOKING, "item_1", transcript)
+    stored = writes.check("book_appointment", BOOKING, "item_1", transcript).write
+    writes.question_sent(stored, transcript)
     check = writes.check("book_appointment", BOOKING, "item_2", with_reading(transcript))
     assert check.action == WAIT
     assert writes.current.delegation_id == "item_1"
     # The mark of the first request stays. A yes after the reading still runs the write.
     assert writes.check("book_appointment", BOOKING, "item_3", with_yes(with_reading(transcript))).action == RUN
+
+
+def test_a_yes_before_the_server_sent_the_question_waits():
+    """The server has not sent the confirmation question yet, so no receptionist speech is the reading."""
+    writes = PendingWrites()
+    transcript = request_transcript()
+    writes.check("book_appointment", BOOKING, "item_1", transcript)
+    later = with_yes([*transcript, entry("receptionist", "One moment.")])
+    assert writes.check("book_appointment", BOOKING, "item_2", later).action == WAIT
+
+
+def test_receptionist_speech_before_the_question_is_not_the_reading():
+    """ "One moment." and the caller's yes come before the server sends the question. Only a later reading and yes count."""
+    writes = PendingWrites()
+    transcript = request_transcript()
+    stored = writes.check("book_appointment", BOOKING, "item_1", transcript).write
+    early = with_yes([*transcript, entry("receptionist", "One moment.")])
+    assert writes.question_sent(stored, early) is True
+    assert writes.check("book_appointment", BOOKING, "item_2", early).action == WAIT
+    assert writes.check("book_appointment", BOOKING, "item_3", with_yes(with_reading(early))).action == RUN
+
+
+def test_only_the_first_sent_question_sets_the_reading_mark():
+    """A later result that asks for the yes again does not move the mark past a yes that the caller already said."""
+    writes = PendingWrites()
+    transcript = request_transcript()
+    stored = writes.check("book_appointment", BOOKING, "item_1", transcript).write
+    writes.question_sent(stored, transcript)
+    answered = with_yes(with_reading(transcript))
+    assert writes.question_sent(writes.current, answered) is False
+    assert writes.check("book_appointment", BOOKING, "item_2", answered).action == RUN
+
+
+def test_a_question_for_a_replaced_write_does_not_set_the_reading_mark():
+    writes = PendingWrites()
+    transcript = request_transcript()
+    old = writes.check("book_appointment", BOOKING, "item_1", transcript).write
+    changed = {**BOOKING, "slot_id": "slot-3"}
+    writes.check("book_appointment", changed, "item_2", transcript)
+    assert writes.question_sent(old, transcript) is False
+    assert writes.current.reading_mark is None
+
+
+def test_a_question_without_a_stored_write_changes_nothing():
+    writes = PendingWrites()
+    old = PendingWrites().check("book_appointment", BOOKING, "item_1", request_transcript()).write
+    assert writes.question_sent(old, request_transcript()) is False
+    assert writes.current is None
 
 
 def test_changed_details_discard_the_stored_write_and_store_the_new_write():

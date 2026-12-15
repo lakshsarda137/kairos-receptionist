@@ -30,8 +30,22 @@ Each BackendResult record has duration_ms: the time in milliseconds from the sta
 request to the end of the provider response, measured by the server clock. The tool delay in the
 PRD runs from the delegation event to the result that the server sends. The delegation runner can
 write duration_ms to the call log, so the call log shows the part of the tool delay that the backend
-model caused. The Bedrock response also reports metrics.latencyMs; the record stores the value in
-provider_latency_ms. The OpenAI response reports no latency value, so provider_latency_ms is None.
+model caused. The Bedrock response reports metrics.latencyMs; the record stores the value in
+provider_latency_ms. The OpenAI response has the HTTP header openai-processing-ms: the processing time
+at OpenAI in milliseconds. The record stores the header value in provider_latency_ms. The difference
+between duration_ms and provider_latency_ms is the time outside the processing of the provider,
+for example the network time.
+
+A second request after a slow request
+-------------------------------------
+first_answer() sends a request. When the request has no answer after SECOND_REQUEST_AFTER_SECONDS,
+first_answer() sends the same request again. first_answer() uses the first answer that arrives and
+cancels the other request. A backend request runs no tool: the delegation runner runs the tool calls
+of the one result that the client returns. So no tool runs twice. The cancelled OpenAI request stops
+at once. A Bedrock request runs in a worker thread, which cannot stop; first_answer() ignores the
+answer of the thread. The provider can still charge for the tokens of the second request.
+requests_sent and answer_from in the BackendResult record say how many requests the client sent and
+which request gave the answer. duration_ms runs from the start of the first request to the answer.
 
 Tokens of each request
 ----------------------
@@ -44,9 +58,10 @@ reasoning_tokens is None for Bedrock. A value is None when the response has no u
 
 from __future__ import annotations
 
+import asyncio
 import importlib
 from dataclasses import dataclass, field
-from typing import Any, Mapping, Protocol, Sequence
+from typing import Any, Awaitable, Callable, Generic, Mapping, Protocol, Sequence, TypeVar
 
 from receptionist import clock
 from receptionist.settings import BACKEND_PROVIDERS, Settings, get_settings
@@ -112,6 +127,7 @@ class BackendResult:
     provider_latency_ms is the latency that the provider reported, or None.
     stop_reason is the stop reason that the provider reported, or None.
     input_tokens, output_tokens and reasoning_tokens are the token counts that the provider reported, or None.
+    requests_sent is 2 when first_answer() sent the request a second time. answer_from is the number of the request that gave the answer.
 
     The fields prompt, tools and exchange store the request for send_tool_results().
     exchange holds the provider-format conversation items, followed by the output items of the response.
@@ -127,6 +143,8 @@ class BackendResult:
     input_tokens: int | None = None
     output_tokens: int | None = None
     reasoning_tokens: int | None = None
+    requests_sent: int = 1
+    answer_from: int = 1
     prompt: str = field(default="", repr=False, compare=False)
     tools: ToolSet | None = field(default=None, repr=False, compare=False)
     exchange: tuple[Any, ...] = field(default=(), repr=False, compare=False)
@@ -219,3 +237,55 @@ def as_mapping(value: Any) -> Mapping[str, Any]:
     if not isinstance(value, Mapping):
         raise BackendResponseError(f"The provider response has a {type(value).__name__} where a JSON object is expected.")
     return value
+
+
+# The time without an answer after which first_answer() sends the same request again.
+SECOND_REQUEST_AFTER_SECONDS = 4.0
+
+T = TypeVar("T")
+
+
+@dataclass(frozen=True)
+class Answer(Generic[T]):
+    """The answer that first_answer() uses: the value, the number of requests sent and the number of the answering request."""
+
+    value: T
+    requests_sent: int
+    answer_from: int
+
+
+def _read_exception(task: asyncio.Future) -> None:
+    # Reads the exception of a request that first_answer() did not use, so asyncio logs no "never retrieved" warning.
+    if not task.cancelled():
+        task.exception()
+
+
+async def first_answer(send: Callable[[], Awaitable[T]], wait_seconds: float | None = None) -> Answer[T]:
+    """Call send(). When send() has no answer after wait_seconds, call send() again. Return the first answer.
+
+    wait_seconds defaults to SECOND_REQUEST_AFTER_SECONDS. An error is not an answer: when one request
+    fails, first_answer() waits for the other request. When both requests fail, first_answer() raises
+    the error of the first request. first_answer() cancels the request that it does not use.
+    """
+    if wait_seconds is None:
+        wait_seconds = SECOND_REQUEST_AFTER_SECONDS
+    first = asyncio.ensure_future(send())
+    numbers = {first: 1}
+    try:
+        done, _ = await asyncio.wait({first}, timeout=wait_seconds)
+        if done:
+            return Answer(value=first.result(), requests_sent=1, answer_from=1)
+        second = asyncio.ensure_future(send())
+        numbers[second] = 2
+        pending = {first, second}
+        while pending:
+            done, pending = await asyncio.wait(pending, return_when=asyncio.FIRST_COMPLETED)
+            for task in sorted(done, key=lambda item: numbers[item]):
+                if task.exception() is None:
+                    return Answer(value=task.result(), requests_sent=2, answer_from=numbers[task])
+        raise first.exception()
+    finally:
+        for task in numbers:
+            if not task.done():
+                task.cancel()
+            task.add_done_callback(_read_exception)

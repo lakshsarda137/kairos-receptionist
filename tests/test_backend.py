@@ -7,6 +7,7 @@ Each fake client returns a response with the shape that the provider documentati
 
 import asyncio
 import dataclasses
+import threading
 import json
 import time
 from datetime import datetime
@@ -21,7 +22,9 @@ from receptionist.backend import (
     ToolCall,
     ToolResult,
     create_backend_client,
+    first_answer,
 )
+from receptionist import backend as backend_module
 from receptionist import clock
 from receptionist.backend.bedrock_client import BedrockBackendClient
 from receptionist.backend.openai_client import OpenAIBackendClient
@@ -126,22 +129,41 @@ def openai_message(text: str) -> SimpleNamespace:
     )
 
 
+class FakeRawResponse:
+    """The raw response of responses.with_raw_response.create(): the HTTP headers and parse()."""
+
+    def __init__(self, response, headers: dict) -> None:
+        self._response = response
+        self.headers = headers
+
+    def parse(self):
+        return self._response
+
+
 class FakeOpenAIResponses:
-    def __init__(self, outputs: list[list], delay_seconds: float = 0.0) -> None:
+    def __init__(self, outputs: list[list], delay_seconds: float = 0.0, delays: list[float] | None = None, headers: dict | None = None) -> None:
         self.outputs = list(outputs)
         self.delay_seconds = delay_seconds
+        # The delay of each request in order. After the list, each request waits delay_seconds.
+        self.delays = list(delays or [])
+        self.headers = dict(headers or {})
         self.requests: list[dict] = []
+        self.with_raw_response = SimpleNamespace(create=self._raw_create)
 
     async def create(self, **request):
         self.requests.append(request)
-        if self.delay_seconds:
-            await asyncio.sleep(self.delay_seconds)
+        delay = self.delays.pop(0) if self.delays else self.delay_seconds
+        if delay:
+            await asyncio.sleep(delay)
         return SimpleNamespace(id=f"resp_{len(self.requests)}", output=self.outputs.pop(0))
+
+    async def _raw_create(self, **request):
+        return FakeRawResponse(await self.create(**request), dict(self.headers))
 
 
 class FakeOpenAIClient:
-    def __init__(self, outputs: list[list], delay_seconds: float = 0.0) -> None:
-        self.responses = FakeOpenAIResponses(outputs, delay_seconds)
+    def __init__(self, outputs: list[list], delay_seconds: float = 0.0, delays: list[float] | None = None, headers: dict | None = None) -> None:
+        self.responses = FakeOpenAIResponses(outputs, delay_seconds, delays, headers)
 
 
 TWO_OPENAI_CALLS = [
@@ -167,16 +189,22 @@ def bedrock_response(content: list[dict], stop_reason: str, latency_ms: int = 41
 
 
 class FakeBedrockClient:
-    def __init__(self, responses: list[dict], delay_seconds: float = 0.0) -> None:
+    def __init__(self, responses: list[dict], delay_seconds: float = 0.0, delays: list[float] | None = None) -> None:
         self.responses = list(responses)
         self.delay_seconds = delay_seconds
+        # The delay of each request in order. After the list, each request waits delay_seconds.
+        self.delays = list(delays or [])
         self.requests: list[dict] = []
+        self._lock = threading.Lock()
 
     def converse(self, **request):
-        self.requests.append(request)
-        if self.delay_seconds:
-            time.sleep(self.delay_seconds)
-        return self.responses.pop(0)
+        with self._lock:
+            self.requests.append(request)
+            delay = self.delays.pop(0) if self.delays else self.delay_seconds
+        if delay:
+            time.sleep(delay)
+        with self._lock:
+            return self.responses.pop(0)
 
 
 TWO_BEDROCK_CALLS = bedrock_response(
@@ -333,6 +361,24 @@ async def test_openai_response_without_usage_returns_no_token_counts():
     result = await backend.respond(PROMPT, CONVERSATION, make_tools())
 
     assert (result.input_tokens, result.output_tokens, result.reasoning_tokens) == (None, None, None)
+
+
+async def test_openai_result_has_the_processing_time_header():
+    fake = FakeOpenAIClient([[openai_message("Hello.")]], headers={"openai-processing-ms": "812"})
+    backend = OpenAIBackendClient(make_settings("openai"), client=fake)
+
+    result = await backend.respond(PROMPT, CONVERSATION, make_tools())
+
+    assert result.provider_latency_ms == 812.0
+
+
+async def test_openai_result_without_the_processing_time_header_has_no_provider_latency():
+    fake = FakeOpenAIClient([[openai_message("Hello.")]])
+    backend = OpenAIBackendClient(make_settings("openai"), client=fake)
+
+    result = await backend.respond(PROMPT, CONVERSATION, make_tools())
+
+    assert result.provider_latency_ms is None
 
 
 async def test_openai_text_reply_returns_text_and_no_tool_calls():
@@ -715,6 +761,14 @@ async def test_openai_requests_work_with_the_real_async_openai_client():
         return httpx.Response(200, json=replies.pop(0))
 
     http_client = httpx.AsyncClient(transport=httpx.MockTransport(handler))
+    # The handler above returns no openai-processing-ms header. The second handler adds the header.
+
+    def handler_with_header(request: httpx.Request) -> httpx.Response:
+        response = handler(request)
+        response.headers["openai-processing-ms"] = "432"
+        return response
+
+    http_client = httpx.AsyncClient(transport=httpx.MockTransport(handler_with_header))
     openai_client = AsyncOpenAI(api_key="test-not-real", http_client=http_client, max_retries=0)
     backend = OpenAIBackendClient(make_settings("openai"), client=openai_client)
 
@@ -727,9 +781,119 @@ async def test_openai_requests_work_with_the_real_async_openai_client():
 
     assert [call.arguments for call in first.tool_calls] == [{"day": "Monday"}, {"date": "2026-12-21"}]
     assert second.text == "We open at 8."
+    assert first.provider_latency_ms == 432.0
     assert bodies[0]["parallel_tool_calls"] is True
     assert bodies[0]["tools"][0]["type"] == "function"
     # The follow-up body holds the reasoning item and the two function_call items, then the two output items.
     follow_up_types = [item.get("type") for item in bodies[1]["input"][3:]]
     assert follow_up_types == ["reasoning", "function_call", "function_call", "function_call_output", "function_call_output"]
     assert bodies[1]["input"][7] == {"type": "function_call_output", "call_id": "call_slots", "output": "[]"}
+
+
+# ---------------------------------------------------------------------------
+# A second request after a slow request
+# ---------------------------------------------------------------------------
+
+
+def numbered_sender(delays: list[float], errors: dict[int, str] | None = None):
+    """Return send() and the lists of started and cancelled request numbers. Request n waits delays[n - 1]."""
+    started: list[int] = []
+    cancelled: list[int] = []
+
+    async def send():
+        number = len(started) + 1
+        started.append(number)
+        try:
+            await asyncio.sleep(delays[number - 1])
+        except asyncio.CancelledError:
+            cancelled.append(number)
+            raise
+        if errors and number in errors:
+            raise RuntimeError(errors[number])
+        return f"answer {number}"
+
+    return send, started, cancelled
+
+
+async def test_a_fast_answer_needs_one_request():
+    send, started, _ = numbered_sender([0.0])
+    answer = await first_answer(send, wait_seconds=0.2)
+    assert (answer.value, answer.requests_sent, answer.answer_from) == ("answer 1", 1, 1)
+    assert started == [1]
+
+
+async def test_a_slow_request_is_sent_again_and_the_first_answer_is_used():
+    send, started, cancelled = numbered_sender([1.0, 0.01])
+    answer = await first_answer(send, wait_seconds=0.05)
+    assert (answer.value, answer.requests_sent, answer.answer_from) == ("answer 2", 2, 2)
+    await asyncio.sleep(0)
+    assert started == [1, 2]
+    assert cancelled == [1]
+
+
+async def test_the_first_request_is_used_when_the_first_request_answers_first():
+    send, _, cancelled = numbered_sender([0.1, 1.0])
+    answer = await first_answer(send, wait_seconds=0.05)
+    assert (answer.value, answer.requests_sent, answer.answer_from) == ("answer 1", 2, 1)
+    await asyncio.sleep(0)
+    assert cancelled == [2]
+
+
+async def test_an_error_of_one_request_uses_the_answer_of_the_other_request():
+    send, _, _ = numbered_sender([0.1, 0.2], errors={1: "first failed"})
+    answer = await first_answer(send, wait_seconds=0.05)
+    assert (answer.value, answer.answer_from) == ("answer 2", 2)
+
+
+async def test_errors_of_both_requests_raise_the_error_of_the_first_request():
+    send, _, _ = numbered_sender([0.1, 0.01], errors={1: "first failed", 2: "second failed"})
+    with pytest.raises(RuntimeError, match="first failed"):
+        await first_answer(send, wait_seconds=0.05)
+
+
+async def test_a_fast_error_raises_without_a_second_request():
+    send, started, _ = numbered_sender([0.0], errors={1: "failed"})
+    with pytest.raises(RuntimeError, match="failed"):
+        await first_answer(send, wait_seconds=0.2)
+    assert started == [1]
+
+
+async def test_the_default_wait_is_4_seconds():
+    assert backend_module.SECOND_REQUEST_AFTER_SECONDS == 4.0
+
+
+@pytest.mark.parametrize("provider", ["openai", "bedrock"])
+async def test_a_slow_provider_request_is_sent_again_with_the_same_body(provider, monkeypatch):
+    monkeypatch.setattr(backend_module, "SECOND_REQUEST_AFTER_SECONDS", 0.05)
+    if provider == "openai":
+        fake = FakeOpenAIClient([TWO_OPENAI_CALLS, [openai_message("late")]], delays=[0.5, 0.0])
+        requests = fake.responses.requests
+    else:
+        fake = FakeBedrockClient([TWO_BEDROCK_CALLS, bedrock_response([{"text": "late"}], "end_turn")], delays=[0.5, 0.0])
+        requests = fake.requests
+    backend = create_backend_client(make_settings(provider), client=fake)
+
+    result = await backend.respond(PROMPT, CONVERSATION, make_tools())
+
+    assert [call.name for call in result.tool_calls] == ["get_hours", "find_slots"]
+    assert (result.requests_sent, result.answer_from) == (2, 2)
+    assert len(requests) == 2
+    assert requests[0] == requests[1]
+    # duration_ms runs from the start of the first request to the answer that the client uses.
+    assert 45 <= result.duration_ms < 450
+
+
+@pytest.mark.parametrize("provider", ["openai", "bedrock"])
+async def test_a_fast_provider_request_is_sent_once(provider):
+    if provider == "openai":
+        fake = FakeOpenAIClient([TWO_OPENAI_CALLS])
+        requests = fake.responses.requests
+    else:
+        fake = FakeBedrockClient([TWO_BEDROCK_CALLS])
+        requests = fake.requests
+    backend = create_backend_client(make_settings(provider), client=fake)
+
+    result = await backend.respond(PROMPT, CONVERSATION, make_tools())
+
+    assert (result.requests_sent, result.answer_from) == (1, 1)
+    assert len(requests) == 1

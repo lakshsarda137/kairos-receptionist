@@ -153,6 +153,8 @@ def print_delegation(call, delegation_id: str) -> None:
         if record["record"] == "delegation_backend":
             print(
                 f"{'':>14}[backend {record['step']}, {record['duration_ms']:.0f} ms, "
+                f"OpenAI processing {record.get('provider_latency_ms')} ms, "
+                f"requests sent {record.get('requests_sent')}, answer from {record.get('answer_from')}, "
                 f"tokens in {record.get('input_tokens')}, out {record.get('output_tokens')}, "
                 f"reasoning {record.get('reasoning_tokens')}, tool calls: {record['tool_calls']}]"
             )
