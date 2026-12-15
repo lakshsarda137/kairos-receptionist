@@ -102,8 +102,8 @@ async def test_a_tool_error_or_a_send_error_raises_nothing(monkeypatch):
     assert await office_facts.send_office_facts(make_call(FakeConnection(fail=True))) is False
 
 
-async def test_the_placeholder_adapter_gives_every_office_fact(monkeypatch):
-    monkeypatch.setattr(office_facts, "tools", load_tools("placeholder.adapter"))
+async def test_the_dental_adapter_gives_every_office_fact(monkeypatch):
+    monkeypatch.setattr(office_facts, "tools", load_tools("sectors.dental.adapter"))
     connection = FakeConnection()
     assert await office_facts.send_office_facts(make_call(connection)) is True
     text = " ".join(message["content"] for message in connection.sent)

@@ -1,7 +1,8 @@
-"""Tests for the rule that every office fact is in placeholder/data/.
+"""Tests for the rule that every office fact is in sectors/dental/data/.
 
 An office fact is an hour, an address, a price, an insurance name, a patient name or a slot time.
-The tests search the text of placeholder/tools.py and placeholder/adapter.py for each value in the data files.
+The tests search the text of sectors/dental/tools.py, sectors/dental/adapter.py and
+receptionist/tools/office_store.py for each value in the data files.
 """
 
 import json
@@ -10,9 +11,14 @@ from pathlib import Path
 
 import pytest
 
-PLACEHOLDER_FOLDER = Path(__file__).resolve().parents[1]
-DATA_FOLDER = PLACEHOLDER_FOLDER / "data"
-CODE_FILES = [PLACEHOLDER_FOLDER / "tools.py", PLACEHOLDER_FOLDER / "adapter.py"]
+PROJECT_FOLDER = Path(__file__).resolve().parents[1]
+DENTAL_FOLDER = PROJECT_FOLDER / "sectors" / "dental"
+DATA_FOLDER = DENTAL_FOLDER / "data"
+CODE_FILES = [
+    DENTAL_FOLDER / "tools.py",
+    DENTAL_FOLDER / "adapter.py",
+    PROJECT_FOLDER / "receptionist" / "tools" / "office_store.py",
+]
 
 
 def leaf_values(value):

@@ -6,7 +6,7 @@ Adapter contract
 ----------------
 The setting SECTOR in .env names the sector folder. The tool adapter module of the sector
 is sectors/<sector>/adapter.py, for example "sectors.dental.adapter" (see receptionist/sector.py).
-load_tools() also accepts any other import name, for example "placeholder.adapter".
+load_tools() also accepts any other import name, for example the name of a test module.
 The tool adapter module must define a function with this signature:
 
     def get_tools() -> list[Tool]

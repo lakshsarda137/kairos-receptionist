@@ -1,6 +1,0 @@
-[
-  {"patient_id": "patient-1", "first_name": "Maria", "last_name": "Gonzalez", "date_of_birth": "1985-04-12", "phone": "(503) 555-0101"},
-  {"patient_id": "patient-2", "first_name": "Daniel", "last_name": "Okafor", "date_of_birth": "1979-09-30", "phone": "(503) 555-0102"},
-  {"patient_id": "patient-3", "first_name": "Grace", "last_name": "Okafor", "date_of_birth": "2011-02-18", "phone": "(503) 555-0102"},
-  {"patient_id": "patient-4", "first_name": "Henry", "last_name": "Lindqvist", "date_of_birth": "1962-11-05", "phone": "(503) 555-0104"}
-]

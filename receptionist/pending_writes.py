@@ -211,7 +211,7 @@ def confirmation_request(tool_name: str, arguments: Mapping[str, Any]) -> dict[s
     """Return the tool result for a stored write. The result asks the backend model to get the caller's yes.
 
     The workflow files tell the backend model: "When a tool result asks for a confirmation, repeat the
-    details and ask for a yes." The result uses the "ok" and "error" fields of the placeholder tool results.
+    details and ask for a yes." The result uses the "ok" and "error" fields of the office tool results in receptionist/tools/office_store.py.
     """
     return {
         "ok": False,

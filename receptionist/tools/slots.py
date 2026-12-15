@@ -16,7 +16,7 @@ A slot moves to a later day in two cases:
 - The day is today and the slot starts at or before the current time.
 The slot then gets the next day whose office hours contain the slot.
 
-placeholder/tools.py and receptionist/tools/office_store.py call build_slots() when the tools
+receptionist/tools/office_store.py calls build_slots() when the tools of a sector
 load the sample data. The data files contain no date, so the sample slots never fall in the past.
 """
 

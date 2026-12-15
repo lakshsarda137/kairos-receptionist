@@ -1,4 +1,4 @@
-"""Tests for the booking workflow files of the placeholder folder and of each sector folder.
+"""Tests for the booking workflow files of each sector folder.
 
 Each booking workflow must give the backend model the create_patient tool,
 so the receptionist can book the first visit of a new patient.
@@ -15,7 +15,6 @@ PROJECT = Path(__file__).resolve().parent.parent
 
 # Each item: the workflow folder and the tool adapter module of the folder.
 WORKFLOW_FOLDERS = {
-    "placeholder": (PROJECT / "placeholder" / "workflows", "placeholder.adapter"),
     "dental": (PROJECT / "sectors" / "dental" / "workflows", "sectors.dental.adapter"),
     "primary_care": (PROJECT / "sectors" / "primary_care" / "workflows", "sectors.primary_care.adapter"),
 }

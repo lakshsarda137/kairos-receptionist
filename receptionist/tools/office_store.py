@@ -4,8 +4,7 @@ A sector folder (sectors/<name>/) creates one OfficeStore with the path of the s
 The code in this file is the same for every sector. The office facts, the patients, the slots
 and the appointments are in the JSON files of the sector data folder.
 
-The code is the code of placeholder/tools.py, moved into a class. A class lets each sector
-keep a separate copy of the sample data in memory.
+The tool functions are methods of a class, so each sector keeps a separate copy of the sample data in memory.
 
 slots.json holds slot times without dates. When a store loads the sample data, build_slots()
 in receptionist/tools/slots.py gives each slot a date, so the sample slots start from today.

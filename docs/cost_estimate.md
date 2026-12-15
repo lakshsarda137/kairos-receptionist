@@ -51,7 +51,7 @@ The command `uv run python scripted_calls/run.py cost` prints the same table fro
 ## Not included
 
 - The backend model. The server runs the backend model with OpenAI or Amazon Bedrock, chosen in `.env`. Each backend request is billed by the backend provider.
-- The tools. The placeholder tools run on this computer and cost nothing.
+- The tools. The sample tools of each sector run on this computer and cost nothing.
 
 ## Two runs
 

@@ -1,8 +1,8 @@
-"""Tests for placeholder/adapter.py.
+"""Tests for sectors/dental/adapter.py.
 
-The tests load the placeholder tools through receptionist.tools.loader.load_tools(),
+The tests load the dental tools through receptionist.tools.loader.load_tools(),
 the same function that the server calls. Each test reads the expected values from
-the JSON files in placeholder/data/. No test sends a request over the network.
+the JSON files in sectors/dental/data/. No test sends a request over the network.
 """
 
 import json
@@ -11,14 +11,15 @@ from pathlib import Path
 
 import pytest
 
-from placeholder import adapter, tools
 from receptionist import clock
 from receptionist.tools import READ, WRITE, Tool, ToolSet
 from receptionist.tools.loader import load_tools
 from receptionist.tools.slots import build_slots
+from sectors.dental import adapter
+from sectors.dental.tools import STORE
 
-DATA_FOLDER = Path(__file__).resolve().parents[1] / "data"
-ADAPTER_MODULE = "placeholder.adapter"
+DATA_FOLDER = Path(__file__).resolve().parents[1] / "sectors" / "dental" / "data"
+ADAPTER_MODULE = "sectors.dental.adapter"
 # 2026-12-14 is a Monday. The fixture sets the clock to this time before the tools load the sample data.
 NOW = datetime(2026, 12, 14, 7, 0)
 
@@ -48,9 +49,9 @@ def open_slot_ids():
 def fresh_store(monkeypatch):
     """Set the clock to NOW. Reload the sample data into memory before each test and after each test."""
     monkeypatch.setattr(clock, "now", lambda: NOW)
-    tools.reset()
+    STORE.reset()
     yield
-    tools.reset()
+    STORE.reset()
 
 
 def test_get_tools_returns_tool_records():
@@ -59,7 +60,7 @@ def test_get_tools_returns_tool_records():
     assert isinstance(ToolSet(records), ToolSet)
 
 
-def test_loader_loads_the_placeholder_adapter_with_the_eight_tools_and_labels():
+def test_loader_loads_the_dental_adapter_with_the_eight_tools_and_labels():
     tool_set = load_tools(ADAPTER_MODULE)
     assert sorted(tool_set.names()) == sorted(EXPECTED_ACCESS)
     for name, access in EXPECTED_ACCESS.items():

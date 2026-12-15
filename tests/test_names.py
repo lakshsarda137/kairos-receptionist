@@ -2,7 +2,7 @@
 
 import pytest
 
-from placeholder import tools as placeholder_tools
+from sectors.dental.tools import STORE as dental_store
 from receptionist.tools.names import CLOSE, CLOSE_MATCH_NOTE, EXACT, letter_changes, name_match
 
 
@@ -23,16 +23,16 @@ def test_name_match_prefers_exact_words_and_allows_one_letter_in_long_words():
     assert name_match(["ann"], ["dan"]) is None
 
 
-def test_placeholder_find_patient_returns_a_close_match_with_a_note():
-    placeholder_tools.reset()
-    result = placeholder_tools.find_patient("Maria Gonzales")
+def test_dental_find_patient_returns_a_close_match_with_a_note():
+    dental_store.reset()
+    result = dental_store.find_patient("Maria Gonzales")
     assert result["note"] == CLOSE_MATCH_NOTE
     assert [patient["name"] for patient in result["patients"]] == ["Maria Gonzalez"]
 
 
-def test_placeholder_find_patient_returns_only_exact_matches_when_one_exists():
-    placeholder_tools.reset()
-    result = placeholder_tools.find_patient("Okafor")
+def test_dental_find_patient_returns_only_exact_matches_when_one_exists():
+    dental_store.reset()
+    result = dental_store.find_patient("Okafor")
     assert "note" not in result
     assert sorted(patient["name"] for patient in result["patients"]) == ["Daniel Okafor", "Grace Okafor"]
 

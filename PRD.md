@@ -30,7 +30,7 @@ The starter repository supplies the tools, the sample data and the workflow list
 3. **Personality is one text file. The greeting is a second text file.** The server sends the greeting as a startup message when the server creates the session. OpenAI's documentation places the greeting in a startup message.
 4. **Office facts come from tools.** Hours, address, prices and accepted insurance are read from the sample data. No office fact is written in a prompt.
 5. **A TypeScript starter is supported.** In that case the tool adapter sends each tool request to a small local server that runs the TypeScript tools.
-6. **Placeholder tools are separate.** Placeholder tools and sample data are in one folder. We delete that folder once the starter tools are connected.
+6. **Sample tools are separate.** The sample tools and the sample data of each sector are in the sector folder, `sectors/<sector>/`. The file `sectors/dental/adapter.py` connects other tools to the dental sector.
 
 ## Components
 
@@ -146,7 +146,7 @@ Each call to the OpenAI API costs money, so repeated tests must not require the 
 
 1. A voice-only call in the browser, with the personality file.
 2. The call log with both delays.
-3. Client delegation with the placeholder tools.
+3. Client delegation with the sample tools of the sector.
 4. The unexpected input requirements.
 5. The replay tests.
 6. The starter tools, through the tool adapter.

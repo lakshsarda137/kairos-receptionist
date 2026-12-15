@@ -24,6 +24,8 @@ Open http://127.0.0.1:8000 in a browser and press "Start call". Run the tests wi
 
 Every caller sentence takes one of three paths. The server runs a change only after the caller says yes.
 
+I wrote the sample tools and the sample data in `sectors/`. The file `sectors/dental/adapter.py` is the one file that connects other tools to the receptionist.
+
 ## Decisions and trade-offs
 
 | Decision | Reason | Cost |

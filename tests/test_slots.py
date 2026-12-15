@@ -16,7 +16,6 @@ from receptionist.tools.slots import SlotDataError, build_slots, has_started
 
 PROJECT = Path(__file__).resolve().parent.parent
 DATA_FOLDERS = {
-    "placeholder": PROJECT / "placeholder" / "data",
     "dental": PROJECT / "sectors" / "dental" / "data",
     "primary_care": PROJECT / "sectors" / "primary_care" / "data",
 }
