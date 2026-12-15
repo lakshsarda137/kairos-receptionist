@@ -16,7 +16,7 @@ Steps:
 4. Call check_referral and list_open_slots in the same response.
 5. When check_referral has a note, follow the note. Book nothing.
 6. Offer at most two open times from list_open_slots.
-7. Take the visit reason from the transcript or from the referral reason.
+7. Take the visit reason from the caller's words or from the referral reason. Never use the reason of an old appointment.
 8. When the caller picks a time, call book_appointment. The server stores the booking. Repeat the name, day, time and reason, and ask for a yes.
 9. After the yes, call book_appointment again with the same arguments.
 10. Tell the caller the day and the time from the book_appointment result.

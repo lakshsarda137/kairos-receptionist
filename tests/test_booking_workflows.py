@@ -40,3 +40,10 @@ def test_the_booking_prompt_explains_the_new_patient_steps(booking):
 
 def test_the_booking_prompt_requires_a_yes_before_a_new_patient_record(booking):
     assert "No tool writes an appointment or a patient record before the caller says yes" in booking.prompt
+
+
+def test_the_booking_prompt_asks_the_caller_for_the_reason(booking):
+    assert "Ask the caller for the visit reason" in booking.prompt
+    assert "Never use the reason of an old appointment" in booking.prompt
+    reason = booking.tools.get("book_appointment").parameters["properties"]["reason"]["description"]
+    assert "Never use the reason of an old appointment" in reason

@@ -62,11 +62,12 @@ async def test_session_started_sends_the_office_facts_and_the_date(monkeypatch):
     connection = FakeConnection()
     await office_facts.on_session_event(make_call(connection), STARTED)
 
-    [message] = connection.sent
-    assert message["delegation_id"] is None
-    assert message["event_id"] == "office_facts_1"
-    assert message["content"].startswith(office_facts.INTRO + " Today is Monday, 14 December 2026.")
-    assert message["content"].endswith('Result of get_office_info: {"address": "214 Maple Street", "phone": "(503) 555-0142"}')
+    assert [message["delegation_id"] for message in connection.sent] == [None] * len(connection.sent)
+    assert connection.sent[0]["event_id"] == "office_facts_1"
+    # The date sentences and the facts together can be longer than one message.
+    content = " ".join(message["content"] for message in connection.sent)
+    assert content.startswith(office_facts.INTRO + " Today is Monday, 14 December 2026.")
+    assert content.endswith('Result of get_office_info: {"address": "214 Maple Street", "phone": "(503) 555-0142"}')
 
 
 async def test_other_events_send_nothing(monkeypatch):

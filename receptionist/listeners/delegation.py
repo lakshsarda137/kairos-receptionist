@@ -45,6 +45,9 @@ Steps for one delegation
    for example the open times of an earlier lookup.
    choose_workflow with another workflow name is a changed request: the runner discards the stored
    write, cancels the older running delegations of the call and continues with the new workflow.
+   One delegation changes the workflow at most once. After the change, the backend model does not get
+   choose_workflow. The first selection of a call is not a change. In the call of 2026-12-15 10:31, one
+   delegation changed the workflow 4 times and answered after 13 seconds.
 5. The runner runs every tool call of one backend response at the same time with asyncio.gather()
    (PRD, Latency requirement 5). Before a write tool runs, the runner checks the confirmation with
    receptionist/pending_writes.py. The runner sends the tool results back to the backend model.
@@ -58,6 +61,12 @@ backend request. After the tools run, the runner sends the tool results to GPT-L
 GPT-Live says the answer in GPT-Live's own words. receptionist/tool_text.py removes the ID fields and
 writes each date with the weekday name. The runner uses the second backend request when the workflow
 has a write tool, when a tool fails, or when the backend model calls no tool.
+
+The reason of an old appointment
+--------------------------------
+The caller gives the reason for a new visit. When a write tool of the workflow has the argument "reason",
+the runner removes the reason of each appointment record from the tool results for the backend model.
+The other workflows get the reason, for example to repeat the details before a cancellation.
 
 The runner writes each step to the call log with write_record() (receptionist/listeners/call_log.py).
 
@@ -80,7 +89,7 @@ from receptionist.backend import BackendClient, BackendResult, Message, ToolCall
 from receptionist.listeners import delays
 from receptionist.listeners.call_log import write_record
 from receptionist.listeners.transcript import read_transcript
-from receptionist.tool_text import MAX_CONTENT_CHARACTERS, result_text, split_content
+from receptionist.tool_text import MAX_CONTENT_CHARACTERS, result_text, split_content, without_appointment_reasons
 from receptionist.pending_writes import (
     CONFIRMATION_REQUIRED,
     CONFIRMATION_STILL_REQUIRED,
@@ -152,7 +161,8 @@ PENDING_NOTE = (
     "A write waits for the caller's yes: {tool} with the arguments {arguments}. "
     "Only a clear yes to the details counts, such as \"yes\" or \"yes, please\". "
     "When the caller says a clear yes after the reading of the details, call {tool} again with the same arguments. "
-    "A thank-you or a goodbye is not a yes. For any answer that is not a clear yes, do not call {tool}. "
+    "A thank-you, a goodbye or a question is not a yes. For any answer that is not a clear yes, do not call {tool}. "
+    "When the caller asks a question, answer the question first. "
     "Read the details and ask the caller again to say yes."
 )
 
@@ -360,6 +370,18 @@ def _remember_tool_results(state: _CallState, tool_calls: Sequence[ToolCall], to
             state.tool_history.append({"tool": tool_call.name, "arguments": dict(tool_call.arguments), "result": tool_result.output})
 
 
+def _takes_a_reason(selected: SelectedWorkflow) -> bool:
+    """Return True when a write tool of the workflow has the argument "reason"."""
+    return any(tool.is_write and "reason" in tool.parameters.get("properties", {}) for tool in selected.tools)
+
+
+def _results_for_backend(selected: SelectedWorkflow, tool_results: Sequence[ToolResult]) -> list[ToolResult]:
+    """Return the tool results for the backend model. A workflow that takes a reason gets no reason of an appointment record."""
+    if not _takes_a_reason(selected):
+        return list(tool_results)
+    return [dataclasses.replace(item, output=without_appointment_reasons(item.output)) for item in tool_results]
+
+
 def _is_stored_write_result(entry: dict, stored: PendingWrite) -> bool:
     """Return True when the history entry is a STORE or WAIT result of the stored write."""
     result = entry.get("result")
@@ -371,17 +393,21 @@ def _is_stored_write_result(entry: dict, stored: PendingWrite) -> bool:
     )
 
 
-def _workflow_prompt(selected: SelectedWorkflow, state: _CallState) -> str:
-    """Return the workflow prompt with the notes.
+def _workflow_prompt(selected: SelectedWorkflow, state: _CallState, can_change: bool = True) -> str:
+    """Return the workflow prompt with the notes. can_change is False after the delegation has changed the workflow.
 
     While a write is pending, the earlier results leave out the STORE and WAIT results of the stored
     write. PENDING_NOTE states the stored write. With both texts in one prompt, the OpenAI backend model
     answered in 7 to 12 seconds. Without one of the two texts, the same request took 1 to 2 seconds.
     """
-    parts = [selected.prompt, SWITCH_NOTE.format(names=", ".join(workflow_set.names()), current=selected.name)]
+    parts = [selected.prompt]
+    if can_change:
+        parts.append(SWITCH_NOTE.format(names=", ".join(workflow_set.names()), current=selected.name))
     history = state.tool_history
     if state.pending.current is not None:
         history = [entry for entry in history if not _is_stored_write_result(entry, state.pending.current)]
+    if _takes_a_reason(selected):
+        history = [{**entry, "result": without_appointment_reasons(entry.get("result"))} for entry in history]
     if history:
         parts.append(EARLIER_RESULTS_NOTE.format(results=earlier_results_text(history)))
     stored = state.pending.current
@@ -489,6 +515,13 @@ async def _run_tool_call(
             return _error_result(
                 tool_call, "unknown_workflow", f"The task names are: {', '.join(workflow_set.names())}."
             )
+        if workflow != state.workflow:
+            # _answer() changes the workflow before the tool calls run, so this call asks for a second change.
+            return _error_result(
+                tool_call, "workflow_already_changed",
+                f"The server did not change the task. One request can change the task once. The current task is {state.workflow}. "
+                "Answer the caller with the tools of the current task.",
+            )
         return ToolResult(call_id=tool_call.call_id, output={"ok": True, "workflow": workflow})
     if name not in tools:
         return _error_result(
@@ -514,8 +547,8 @@ async def _run_tool_call(
             write_record(call, "delegation_write", action="stored", delegation_id=delegation_id, tool=name, arguments=dict(arguments))
             return ToolResult(call_id=tool_call.call_id, output=confirmation_request(name, arguments))
         if check.action == WAIT:
-            write_record(call, "delegation_write", action="waiting", delegation_id=delegation_id, tool=name, arguments=dict(arguments))
-            return ToolResult(call_id=tool_call.call_id, output=waiting_result(name, arguments))
+            write_record(call, "delegation_write", action="waiting", delegation_id=delegation_id, tool=name, arguments=dict(arguments), caller_reply=check.caller_reply)
+            return ToolResult(call_id=tool_call.call_id, output=waiting_result(name, arguments, check.caller_reply))
         # RUN: the write runs with the arguments that the receptionist read to the caller.
         arguments = check.write.arguments
 
@@ -612,6 +645,7 @@ async def _answer(call, state: _CallState, delegation_id: str, number: int) -> s
         result = first_result
     else:
         result = await _request(call, delegation_id, selected.name, client.respond(_workflow_prompt(selected, state), conversation, tools))
+    changed = False
     for _ in range(MAX_BACKEND_ROUNDS):
         if not result.tool_calls:
             return result.text
@@ -619,12 +653,14 @@ async def _answer(call, state: _CallState, delegation_id: str, number: int) -> s
             # The only calls choose the current workflow, which changes nothing. The reply text is the answer,
             # so the runner sends the text and skips the follow-up request.
             return result.text
-        new_workflow = _requested_workflow(result, state.workflow)
+        new_workflow = None if changed else _requested_workflow(result, state.workflow)
         if new_workflow is not None:
+            changed = True
             _change_workflow(call, state, delegation_id, number, new_workflow)
             selected = workflow_set.select(new_workflow)
-            tools = _workflow_tools(selected)
-            request = client.respond(_workflow_prompt(selected, state), conversation, tools)
+            # Without choose_workflow, the backend model cannot request a second change.
+            tools = selected.tools
+            request = client.respond(_workflow_prompt(selected, state, can_change=False), conversation, tools)
         else:
             tool_results = await run_tool_calls(call, state, delegation_id, number, result.tool_calls, tools)
             _remember_tool_results(state, result.tool_calls, tool_results)
@@ -635,7 +671,7 @@ async def _answer(call, state: _CallState, delegation_id: str, number: int) -> s
                     tools=[tool_call.name for tool_call in result.tool_calls if tool_call.name != SELECTION_TOOL_NAME],
                 )
                 return direct
-            request = client.send_tool_results(result, tool_results)
+            request = client.send_tool_results(result, _results_for_backend(selected, tool_results))
         result = await _request(call, delegation_id, selected.name, request)
     write_record(call, "delegation_error", delegation_id=delegation_id, error=f"more than {MAX_BACKEND_ROUNDS} backend rounds")
     return result.text

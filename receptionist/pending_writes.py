@@ -4,7 +4,7 @@ PRD, Confirmation before a write:
 1. The server never runs a write tool at the first request. The server stores the requested write.
 2. The receptionist reads the details of the stored write to the caller.
 3. The server runs the stored write only when a later delegation requests the same write with the
-   same details. The later delegation must follow caller speech that came after the reading of the details.
+   same details, and the caller's reply to the reading of the details is a clear agreement.
 4. The server discards the stored write when the details change or the caller changes the request.
 
 The OpenAI Prompting guide (https://developers.openai.com/api/docs/guides/live-prompting) says:
@@ -30,10 +30,16 @@ mark_transcript(): the number of entries and the length of the last entry. Only 
 for a stored write saves the mark, so a later question cannot move the mark past a yes.
 The reading of the details is receptionist speech after the reading mark: a new receptionist entry,
 or new text in a receptionist entry that was the last entry at the mark.
-caller_spoke_after_reading() returns True when a caller entry starts after the reading.
+caller_reply_after_reading() returns the last caller entry that starts after the reading.
 Text that the caller adds to the caller entry of the request does not count.
-The confirmation check does not decide whether the caller's speech is a yes. The backend model
-decides: the backend model calls the write again only after a clear yes.
+A last entry with only courtesy words, such as "Thanks.", does not replace an earlier reply.
+
+The caller's agreement
+----------------------
+The write runs only when is_clear_agreement() in receptionist/agreement.py returns True for the reply.
+For any other reply, check() returns WAIT, and the receptionist asks the caller again. The backend model
+also gets the instruction to call the write again only after a clear yes. The code check is required:
+in the call of 2026-12-15 10:31, the backend model called the write after "When did I say it's a cleaning and an exam".
 
 The PendingWrites record holds at most one stored write. The delegation runner
 (receptionist/listeners/delegation.py) keeps one PendingWrites record for each call.
@@ -45,6 +51,8 @@ import dataclasses
 import json
 from dataclasses import dataclass, field
 from typing import Any, Mapping, Sequence
+
+from receptionist.agreement import is_clear_agreement, is_courtesy
 
 # The actions that PendingWrites.check() returns.
 STORE = "store"
@@ -87,12 +95,19 @@ def _reading_index(transcript: Sequence[Mapping[str, Any]], mark: TranscriptMark
     return None
 
 
-def caller_spoke_after_reading(transcript: Sequence[Mapping[str, Any]], mark: TranscriptMark) -> bool:
-    """True when a caller entry starts after receptionist speech, and the receptionist speech started after the mark."""
+def caller_reply_after_reading(transcript: Sequence[Mapping[str, Any]], mark: TranscriptMark) -> str | None:
+    """Return the text of the last caller entry after the reading of the details, or None when the caller has not replied.
+
+    The function skips later entries with only courtesy words when an earlier reply exists. A caller can
+    say "Yes." and then "Thanks." before the backend model requests the write.
+    """
     reading = _reading_index(transcript, mark)
     if reading is None:
-        return False
-    return any(entry["speaker"] == CALLER for entry in transcript[reading + 1 :])
+        return None
+    replies = [entry["text"].strip() for entry in transcript[reading + 1 :] if entry["speaker"] == CALLER]
+    if not replies:
+        return None
+    return next((reply for reply in reversed(replies) if not is_courtesy(reply)), replies[-1])
 
 
 def _canonical_value(value: Any) -> Any:
@@ -137,11 +152,14 @@ class WriteCheck:
     action is STORE, RUN or WAIT.
     write is the stored write after the decision. For RUN, write is the write to run now.
     replaced is the earlier stored write that the decision discarded, or None.
+    caller_reply is the caller's reply that is not a clear agreement. caller_reply is None for STORE and RUN,
+    and for WAIT when the caller has not replied since the reading.
     """
 
     action: str
     write: PendingWrite
     replaced: PendingWrite | None = None
+    caller_reply: str | None = None
 
 
 @dataclass
@@ -161,20 +179,23 @@ class PendingWrites:
 
         STORE: no write was stored, or the stored write has a different tool or different details.
         The request becomes the stored write. A different stored write is discarded and returned in replaced.
-        RUN: the request matches the stored write, the server sent the confirmation question, and the caller
-        spoke after the reading of the details.
+        RUN: the request matches the stored write, the server sent the confirmation question, and the caller's
+        reply after the reading of the details is a clear agreement.
         The stored write is removed, so a second request cannot run the same write again.
-        WAIT: the request matches the stored write, but the caller has not spoken after the reading.
+        WAIT: the request matches the stored write, but the caller has not clearly agreed after the reading.
         The stored write and the mark of the stored write stay.
 
         check() does not wait for anything. Two delegations of one call therefore cannot each get RUN for the same write.
         """
         stored = self.current
         if stored is not None and stored.tool_name == tool_name and same_details(stored.arguments, arguments):
-            if stored.reading_mark is not None and caller_spoke_after_reading(transcript, stored.reading_mark):
+            reply = None
+            if stored.reading_mark is not None:
+                reply = caller_reply_after_reading(transcript, stored.reading_mark)
+            if reply is not None and is_clear_agreement(reply):
                 self.current = None
                 return WriteCheck(action=RUN, write=stored)
-            return WriteCheck(action=WAIT, write=stored)
+            return WriteCheck(action=WAIT, write=stored, caller_reply=reply)
         new = PendingWrite(
             tool_name=tool_name,
             arguments=dict(arguments),
@@ -225,14 +246,22 @@ def confirmation_request(tool_name: str, arguments: Mapping[str, Any]) -> dict[s
     }
 
 
-def waiting_result(tool_name: str, arguments: Mapping[str, Any]) -> dict[str, Any]:
-    """Return the tool result for a repeated request when the caller has not spoken since the reading."""
+def waiting_result(tool_name: str, arguments: Mapping[str, Any], caller_reply: str | None = None) -> dict[str, Any]:
+    """Return the tool result for a repeated request without a clear agreement of the caller.
+
+    caller_reply is the caller's reply after the reading, or None when the caller has not replied.
+    """
+    if caller_reply is None:
+        problem = "The caller has not answered since the details were read. Ask the caller to say yes to the details."
+    else:
+        problem = (
+            f"The caller's reply \"{caller_reply}\" is not a clear yes. "
+            "When the reply is a question, answer the question first. When the caller rejects a detail, ask for the correct detail. "
+            "Otherwise read the details again and ask the caller to say yes."
+        )
     return {
         "ok": False,
         "error_code": CONFIRMATION_STILL_REQUIRED,
         "stored_write": {"tool": tool_name, "arguments": dict(arguments)},
-        "error": (
-            f"The server did not run {tool_name}. The caller has not answered since the details were read. "
-            "Ask the caller to say yes to the details."
-        ),
+        "error": f"The server did not run {tool_name}. {problem}",
     }

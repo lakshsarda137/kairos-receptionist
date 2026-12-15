@@ -569,7 +569,10 @@ def office_tools(store: OfficeStore) -> list[Tool]:
                     "slot_id": {"type": "string", "description": "The ID of an open slot from list_open_slots."},
                     "reason": {
                         "type": "string",
-                        "description": "Optional. The reason for the visit in the caller's words.",
+                        "description": (
+                            "Optional. The reason for the visit in the caller's words from this call. "
+                            "Never use the reason of an old appointment."
+                        ),
                     },
                 },
                 ["patient_id", "slot_id"],

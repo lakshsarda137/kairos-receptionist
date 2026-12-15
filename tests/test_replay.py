@@ -27,6 +27,26 @@ SAVED_CALLS = sorted(REPLAY_FOLDER.glob("*.jsonl")) if REPLAY_FOLDER.is_dir() el
 
 # ---------------------------------------------------------------- the saved calls
 
+# The tool runs of a saved call that the server code no longer makes: the delegation ID and the tools of the saved call.
+# A replay of these delegations must run no tool.
+TOOLS_NOT_RUN_NOW = {
+    # The caller said "Great. Thank you. Bye", which is not a clear agreement.
+    "item_EvOGYHPuLlrCrKjNhlzR8": ["book_appointment"],
+    "item_EvPC9sPMzwb9PsEI1kkCh": ["book_appointment"],
+    # An earlier delegation of the call changed the workflow 4 times. The replay changes the workflow once and stays in
+    # office_questions. The saved backend responses of the next two delegations call tools of book_appointment.
+    "item_EvPlJCOIgOnlFUOpmTlap": ["find_patient"],
+    "item_EvPlm7Ka4QG6HbeTvXjlE": ["book_appointment"],
+}
+
+
+def expected_problems(report) -> list[str]:
+    return [
+        f"Delegation {item.delegation_id}: the saved call ran the tools {TOOLS_NOT_RUN_NOW[item.delegation_id]}. The replay ran the tools []."
+        for item in report.delegations
+        if item.delegation_id in TOOLS_NOT_RUN_NOW
+    ]
+
 
 @pytest.mark.skipif(not SAVED_CALLS, reason=f"{REPLAY_FOLDER} has no saved call")
 @pytest.mark.parametrize("path", SAVED_CALLS, ids=[path.name for path in SAVED_CALLS])
@@ -35,7 +55,7 @@ async def test_saved_call_replays_with_the_same_tool_calls(path, tmp_path):
 
     report = await replay_call(path, speed=REPLAY_SPEED, log_folder=tmp_path / "replay_logs")
 
-    assert report.problems == [], report.summary()
+    assert report.problems == expected_problems(report), report.summary()
     for item in report.delegations:
         for run in item.replay_tools:
             assert run.duration_ms is not None, report.summary()

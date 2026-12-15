@@ -29,6 +29,21 @@ def test_date_line_names_both_dates_of_each_unclear_next_weekday():
     assert line.endswith('Example: "Do you mean tomorrow, December 15, or Tuesday, December 22?"')
 
 
+def test_date_line_asks_today_or_next_week_for_the_weekday_of_today():
+    # 2026-12-15 is a Tuesday. In the call of 2026-12-15 10:31, the caller said "Tuesday" and the server took December 22.
+    line = clock.date_line(datetime(2026, 12, 15, 10, 31))
+    assert (
+        "The word \"Tuesday\" alone is unclear, because the weekday of today is Tuesday. "
+        "\"Tuesday\" can mean today, December 15 (2026-12-15), or next week, December 22 (2026-12-22). "
+        "Before you look up a time, ask: \"Do you mean today or next week?\" "
+    ) in line
+
+
+def test_the_weekday_of_today_crosses_the_end_of_the_year():
+    line = clock.date_line(datetime(2026, 12, 30, 9, 0))
+    assert "\"Wednesday\" can mean today, December 30 (2026-12-30), or next week, January 6 (2027-01-06). " in line
+
+
 def test_the_unclear_dates_cross_the_end_of_the_year():
     line = clock.date_line(datetime(2026, 12, 30, 9, 0))
     assert "next Thursday can mean Thursday, December 31 (2026-12-31) or Thursday, January 7 (2027-01-07)" in line

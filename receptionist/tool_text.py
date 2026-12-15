@@ -75,6 +75,22 @@ def readable(value: Any) -> Any:
     return value
 
 
+def without_appointment_reasons(value: Any) -> Any:
+    """Return a copy of a tool result without the field "reason" of each appointment record.
+
+    An appointment record is a dict with the field "appointment_id". Other reasons stay, such as the reason of a referral.
+    """
+    if isinstance(value, dict):
+        return {
+            key: without_appointment_reasons(item)
+            for key, item in value.items()
+            if not (key == "reason" and "appointment_id" in value)
+        }
+    if isinstance(value, list):
+        return [without_appointment_reasons(item) for item in value]
+    return value
+
+
 def result_text(tool_name: str, output: Any) -> str:
     """Return one line for GPT-Live: "Result of <tool name>: <result as JSON>"."""
     data = output if isinstance(output, str) else json.dumps(readable(output), ensure_ascii=False)

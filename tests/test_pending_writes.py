@@ -4,6 +4,8 @@ Each test builds a transcript list in the format of read_transcript() in
 receptionist/listeners/transcript.py. No test sends a request over the network.
 """
 
+import pytest
+
 from receptionist.pending_writes import (
     CONFIRMATION_REQUIRED,
     CONFIRMATION_STILL_REQUIRED,
@@ -12,7 +14,7 @@ from receptionist.pending_writes import (
     WAIT,
     PendingWrites,
     canonical_arguments,
-    caller_spoke_after_reading,
+    caller_reply_after_reading,
     confirmation_request,
     mark_transcript,
     same_details,
@@ -24,6 +26,10 @@ BOOKING = {"patient_id": "patient-1", "slot_id": "slot-1", "reason": "Cleaning"}
 
 def entry(speaker, text):
     return {"speaker": speaker, "text": text, "start_ms": None, "end_ms": None}
+
+
+# The caller's words in the call of 2026-12-15 10:31. The server booked the visit after these words.
+QUESTION = "When did I say it's a cleaning and an exam"
 
 
 def request_transcript():
@@ -63,9 +69,9 @@ def test_same_details_ignores_key_order_spaces_letter_case_and_missing_optional_
 def test_caller_speech_after_the_reading_counts():
     transcript = request_transcript()
     mark = mark_transcript(transcript)
-    assert not caller_spoke_after_reading(transcript, mark)
-    assert not caller_spoke_after_reading(with_reading(transcript), mark)
-    assert caller_spoke_after_reading(with_yes(with_reading(transcript)), mark)
+    assert not caller_reply_after_reading(transcript, mark)
+    assert not caller_reply_after_reading(with_reading(transcript), mark)
+    assert caller_reply_after_reading(with_yes(with_reading(transcript)), mark)
 
 
 def test_more_words_in_the_caller_entry_of_the_request_do_not_count():
@@ -73,7 +79,7 @@ def test_more_words_in_the_caller_entry_of_the_request_do_not_count():
     transcript = request_transcript()
     mark = mark_transcript(transcript)
     longer = [*transcript[:-1], entry("caller", transcript[-1]["text"] + " Yes, yes.")]
-    assert not caller_spoke_after_reading(longer, mark)
+    assert not caller_reply_after_reading(longer, mark)
 
 
 def test_the_reading_can_extend_the_receptionist_entry_of_the_mark():
@@ -81,21 +87,40 @@ def test_the_reading_can_extend_the_receptionist_entry_of_the_mark():
     transcript = [*request_transcript(), entry("receptionist", "One moment.")]
     mark = mark_transcript(transcript)
     read = [*transcript[:-1], entry("receptionist", "One moment. Maria, Monday at nine. Shall I book the visit?")]
-    assert not caller_spoke_after_reading(read, mark)
-    assert caller_spoke_after_reading(with_yes(read), mark)
+    assert not caller_reply_after_reading(read, mark)
+    assert caller_reply_after_reading(with_yes(read), mark)
 
 
 def test_caller_speech_before_any_reading_does_not_count():
     """The caller speaks after "One moment." but before the receptionist reads the details."""
     transcript = [*request_transcript(), entry("receptionist", "One moment.")]
     mark = mark_transcript(transcript)
-    assert not caller_spoke_after_reading(with_yes(transcript), mark)
+    assert not caller_reply_after_reading(with_yes(transcript), mark)
+
+
+def test_the_reply_is_the_last_caller_entry_after_the_reading():
+    transcript = request_transcript()
+    mark = mark_transcript(transcript)
+    asked = [*with_reading(transcript), entry("caller", QUESTION)]
+    assert caller_reply_after_reading(asked, mark) == QUESTION
+    answered = [*asked, entry("receptionist", "Sorry. Shall I book the visit?"), entry("caller", "Yes.")]
+    assert caller_reply_after_reading(answered, mark) == "Yes."
+
+
+def test_a_thank_you_after_the_yes_does_not_replace_the_yes():
+    """The caller says "Thanks." while the backend model still works on the yes."""
+    transcript = request_transcript()
+    mark = mark_transcript(transcript)
+    thanked = [*with_yes(with_reading(transcript)), entry("receptionist", "One moment."), entry("caller", "Thanks.")]
+    assert caller_reply_after_reading(thanked, mark) == "Yes."
+    only_thanks = [*with_reading(transcript), entry("caller", "Great, thank you.")]
+    assert caller_reply_after_reading(only_thanks, mark) == "Great, thank you."
 
 
 def test_an_empty_transcript_has_a_mark():
     mark = mark_transcript([])
-    assert not caller_spoke_after_reading([], mark)
-    assert caller_spoke_after_reading([entry("receptionist", "Shall I book?"), entry("caller", "Yes.")], mark)
+    assert not caller_reply_after_reading([], mark)
+    assert caller_reply_after_reading([entry("receptionist", "Shall I book?"), entry("caller", "Yes.")], mark)
 
 
 # ---------------------------------------------------------------- the stored write
@@ -134,6 +159,21 @@ def test_the_same_request_without_new_caller_speech_waits():
     assert writes.current.delegation_id == "item_1"
     # The mark of the first request stays. A yes after the reading still runs the write.
     assert writes.check("book_appointment", BOOKING, "item_3", with_yes(with_reading(transcript))).action == RUN
+
+
+@pytest.mark.parametrize("reply", [QUESTION, "Great, thank you.", "No.", "Yes, but on Thursday."])
+def test_a_reply_without_a_clear_agreement_waits_and_a_later_yes_runs_the_write(reply):
+    writes = PendingWrites()
+    transcript = request_transcript()
+    stored = writes.check("book_appointment", BOOKING, "item_1", transcript).write
+    writes.question_sent(stored, transcript)
+    replied = [*with_reading(transcript), entry("caller", reply)]
+    check = writes.check("book_appointment", BOOKING, "item_2", replied)
+    assert check.action == WAIT
+    assert check.caller_reply == reply
+    assert writes.current.delegation_id == "item_1"
+    asked_again = with_yes([*replied, entry("receptionist", "Shall I book the visit?")])
+    assert writes.check("book_appointment", BOOKING, "item_3", asked_again).action == RUN
 
 
 def test_a_yes_before_the_server_sent_the_question_waits():
@@ -234,3 +274,11 @@ def test_the_waiting_result_names_the_missing_yes():
     assert result["ok"] is False
     assert result["error_code"] == CONFIRMATION_STILL_REQUIRED
     assert "yes" in result["error"]
+
+
+def test_the_waiting_result_repeats_a_reply_that_is_not_a_clear_yes():
+    result = waiting_result("book_appointment", BOOKING, QUESTION)
+    assert result["error_code"] == CONFIRMATION_STILL_REQUIRED
+    assert QUESTION in result["error"]
+    assert "not a clear yes" in result["error"]
+    assert "has not answered" not in result["error"]

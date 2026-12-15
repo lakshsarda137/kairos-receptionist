@@ -16,7 +16,7 @@ Steps:
 5. For a close match, use the record. Say the record's name and offer the times in one reply.
 6. When no patient matches, ask for the spelling. When still no patient matches, use the new patient steps.
 7. Offer at most two open times from list_open_slots: the first times for the earliest time.
-8. Take the visit reason from the transcript. Ask for a reason only when the caller gave none.
+8. Ask the caller for the visit reason if not yet given. Never use the reason of an old appointment.
 9. When the caller picks a time, call book_appointment. The server stores the booking. Repeat the name, day, time and reason, and ask for a yes.
 10. After the yes, call book_appointment again with the same arguments.
 11. Tell the caller the day and the time from the book_appointment result.

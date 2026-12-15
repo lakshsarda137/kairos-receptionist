@@ -470,8 +470,8 @@ async def test_a_changed_request_discards_the_stored_write_and_cancels_running_b
     # office_questions only reads data, so the runner sends the tool result without a second backend request.
     [result] = [message["content"] for message in call.sideband.results_for("item_3")]
     assert result.startswith(delegation.DIRECT_RESULT_INTRO + " Result of get_office_info: ")
-    # After the change, the backend model gets only the tools of the new workflow and the selection tool.
-    assert backend.requests[-1]["tools"] == ["get_office_info", "list_open_slots", SELECT]
+    # After the change, the backend model gets only the tools of the new workflow. One delegation changes the workflow once.
+    assert backend.requests[-1]["tools"] == ["get_office_info", "list_open_slots"]
     assert slot_is_open(FIRST_SLOT)
     records = read_records(call_log.log_path(call))
     assert [record["delegation_id"] for record in records if record["record"] == "delegation_cancelled"] == ["item_2"]
@@ -1079,7 +1079,7 @@ async def test_the_prompt_of_a_waiting_write_says_that_only_a_clear_yes_counts(b
 
     prompt = backend.requests[-1]["prompt"]
     assert "Only a clear yes" in prompt
-    assert "A thank-you or a goodbye is not a yes" in prompt
+    assert "A thank-you, a goodbye or a question is not a yes" in prompt
     assert "ask the caller again" in prompt
 
 
@@ -1168,3 +1168,90 @@ async def test_after_the_write_ran_the_earlier_results_have_every_result(backend
     assert "A write waits for the caller's yes" not in prompt
     assert CONFIRMATION_REQUIRED in prompt
     assert '"tool": "book_appointment"' in prompt
+
+
+# ---------------------------------------------------------------- the call of 2026-12-15 10:31
+
+
+OLD_REASON = load_data("appointments.json")[0]["reason"]
+
+
+async def test_a_question_after_the_reading_does_not_run_the_write(backend):
+    call = make_call()
+    await start(call)
+    await first_booking_request(call, backend)
+    question = "When did I say it's a cleaning and an exam"
+    backend.add(calls(("book_appointment", BOOKING)), say("Sorry. What is the visit for?"))
+    await feed(call, receptionist(READING), caller(question), delegation_created("item_2"))
+    await settle(call)
+
+    assert slot_is_open(FIRST_SLOT)
+    result = backend.results_of("book_appointment")[-1]
+    assert result["error_code"] == CONFIRMATION_STILL_REQUIRED
+    assert question in result["error"]
+    [waiting] = [r for r in read_records(call_log.log_path(call)) if r["record"] == "delegation_write" and r["action"] == "waiting"]
+    assert waiting["caller_reply"] == question
+
+    backend.add(calls(("book_appointment", BOOKING)), say("You're booked."))
+    await feed(call, receptionist("Shall I book the visit?"), caller("Sí, por favor."), delegation_created("item_3"))
+    await settle(call)
+    assert not slot_is_open(FIRST_SLOT)
+
+
+async def test_the_booking_workflow_gets_no_reason_of_an_old_appointment(backend):
+    call = make_call()
+    await start(call)
+    await first_booking_request(call, backend)
+    backend.add(say("Shall I book the visit?"))
+    await feed(call, receptionist(READING), caller("Hmm."), delegation_created("item_2"))
+    await settle(call)
+
+    [found] = backend.results_of("find_patient")
+    [appointment] = found["patients"][0]["appointments"]
+    assert appointment["appointment_id"] == "appointment-1" and "start" in appointment
+    assert "reason" not in appointment
+    # The earlier results in the prompt of the next delegation have no old reason either.
+    assert '"tool": "find_patient"' in backend.requests[-1]["prompt"]
+    assert OLD_REASON not in backend.requests[-1]["prompt"]
+
+
+async def test_the_cancel_workflow_still_gets_the_reason_of_the_appointment(backend):
+    """The receptionist repeats the reason of the appointment before a cancellation."""
+    call = make_call()
+    await start(call)
+    await first_booking_request(call, backend)
+    backend.add(select("reschedule_or_cancel"), calls(("find_patient", {"name": PATIENT_NAME})), say("Cancel the visit?"))
+    await feed(call, receptionist(READING), caller("No. Cancel my old appointment."), delegation_created("item_2"))
+    await settle(call)
+
+    assert OLD_REASON in backend.requests[-2]["prompt"]
+    assert backend.results_of("find_patient")[-1]["patients"][0]["appointments"][0]["reason"] == OLD_REASON
+
+
+async def test_one_delegation_changes_the_workflow_at_most_once(backend):
+    call = make_call()
+    await start(call)
+    await first_booking_request(call, backend)
+    count = len(backend.requests)
+    backend.add(
+        select("office_questions"),
+        select("book_appointment"),
+        calls((SELECT, {"workflow": "book_appointment"}), ("list_open_slots", {})),
+    )
+    await feed(call, receptionist("Anything else?"), caller("What's the earliest appointment"), delegation_created("item_2"))
+    await settle(call)
+
+    assert delegation.current_workflow(call) == "office_questions"
+    changes = [r for r in read_records(call_log.log_path(call)) if r["record"] == "delegation_workflow" and r["delegation_id"] == "item_2"]
+    assert [(r["previous"], r["workflow"]) for r in changes] == [("book_appointment", "office_questions")]
+    after_change = backend.requests[count + 1]
+    assert SELECT not in after_change["tools"] and SELECT not in after_change["prompt"]
+    assert backend.results_of(SELECT)[-1]["error_code"] == "workflow_already_changed"
+    [result] = [message["content"] for message in call.sideband.results_for("item_2")]
+    assert "Result of list_open_slots: " in result
+
+    # The next delegation can change the workflow again.
+    backend.add(select("book_appointment"), say("Which time would you like?"))
+    await feed(call, receptionist("Two p.m. today."), caller("Book the latter"), delegation_created("item_3"))
+    await settle(call)
+    assert delegation.current_workflow(call) == "book_appointment"

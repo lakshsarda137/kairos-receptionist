@@ -91,7 +91,10 @@ def get_tools() -> list[Tool]:
                     },
                     "reason": {
                         "type": "string",
-                        "description": "Optional. The reason for the visits in the caller's words.",
+                        "description": (
+                            "Optional. The reason for the visits in the caller's words from this call. "
+                            "Never use the reason of an old appointment."
+                        ),
                     },
                 },
                 ["patient_id", "slot_ids"],

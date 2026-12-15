@@ -33,6 +33,7 @@ def weekday_name(moment: datetime) -> str:
 # The number of days that date_line() lists after today, so no model has to calculate a date.
 CALENDAR_DAYS = 14
 
+# The name of today's weekday alone is also unclear: on a Tuesday, "Tuesday" can mean today or the Tuesday 7 days later.
 # "Next" with a weekday is unclear when the weekday comes this many days after today, or fewer.
 # Example: on a Monday, "next Tuesday" can mean tomorrow or the Tuesday 8 days later.
 UNCLEAR_NEXT_DAYS = 3
@@ -63,11 +64,17 @@ def date_line(moment: datetime | None = None) -> str:
         f"Do you mean tomorrow, {MONTH_NAMES[tomorrow.month - 1]} {tomorrow.day}, or "
         f"{WEEKDAY_NAMES[week_later.weekday()]}, {MONTH_NAMES[week_later.month - 1]} {week_later.day}?"
     )
+    weekday = weekday_name(moment)
+    next_week = today + timedelta(days=7)
     return (
-        f"Today is {weekday_name(moment)}, {moment.day} {MONTH_NAMES[moment.month - 1]} {moment.year}. "
+        f"Today is {weekday}, {moment.day} {MONTH_NAMES[moment.month - 1]} {moment.year}. "
         f"The date in the format YYYY-MM-DD is {today.isoformat()}. "
         f"The next {CALENDAR_DAYS} days are: {calendar}. "
         "Work out each date that the caller names from today's date and this list. "
+        f"The word \"{weekday}\" alone is unclear, because the weekday of today is {weekday}. "
+        f"\"{weekday}\" can mean today, {MONTH_NAMES[today.month - 1]} {today.day} ({today.isoformat()}), "
+        f"or next week, {MONTH_NAMES[next_week.month - 1]} {next_week.day} ({next_week.isoformat()}). "
+        "Before you look up a time, ask: \"Do you mean today or next week?\" "
         f"The word \"next\" with a weekday is unclear when the weekday comes 1 to {UNCLEAR_NEXT_DAYS} days after today. "
         f"Today the unclear cases are: {unclear}. "
         "Before you look up an unclear date, ask the caller which of the two dates the caller means. Name both dates. "
