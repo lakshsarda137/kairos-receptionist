@@ -16,3 +16,4 @@ A script wrote each file from the session file on my computer. The script shorte
 | `08-replay-tests.txt` | Built the tests that replay saved calls with no API request. | `f33b9e1e` |
 | `09-backend-speed.txt` | Compared backend text models, added the reasoning effort setting and fixed the replay order. | `4c277792` |
 | `10-sector-setting.txt` | Made `SECTOR` select the practice type and added the physical therapy sector. | `90426f67` |
+| `11-voice-call-fixes.txt` | Fixed four defects that a call with my own voice showed, among them a booking with no clear agreement. | `9295555d` |

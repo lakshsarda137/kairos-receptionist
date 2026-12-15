@@ -3578,3 +3578,637 @@ Each cell shows the total request time in milliseconds, with OpenAI's processing
 
 The file transcripts/README.md changed while I worked. I did not make that change, so I left the file out of the commit.
 
+## USER
+
+run one real booking call with script 01. then give me 3
+numbers for the README, as time from the caller's last word to
+the start of the answer: GPT-Live alone, read tool, write.
+
+## CLAUDE
+
+I will run the call against my own server on port 8001, so the call uses the committed code. First I am checking how the call log measures the time from the caller's last word to the answer.
+
+## TOOL CALL: Bash
+
+{
+ "command": "sed -n 1,60p receptionist/listeners/delays.py; grep -n 'write_record(' -A4 receptionist/listeners/delays.py | head -40",
+ "description": "Read how the delays listener measures each turn"
+}
+
+## TOOL RESULT
+
+"""Delay listener: computes the reply delay and the tool delay of each turn.
+
+PRD, Latency requirements. One turn is one period of caller speech followed by one
+period of receptionist speech. The listener starts a new turn when the caller starts to
+speak after the receptionist has spoken in the current turn. A pause in the caller's
+speech before any reply keeps the current turn.
+
+Reply delay: the time from the end of the caller's speech to the first reply audio. No
+session event marks the end of the caller's speech (docs/api_notes.md). The browser page
+reports both times in audio.speech messages (receptionist/events.py). The reply delay is
+the time_ms of the first receptionist "start" minus the time_ms of the last caller "end"
+before the start. When the reply starts while the caller is still speaking, the turn has
+no reply delay.
+
+Tool delay: the time from a delegation event to the result that the server sends. The
+listener stores the server time of each session.delegation.created event. The
+Delegation runner calls tool_result_sent(call, delegation_id) right after the runner
+sends the result with session.commentary.append. The confirmation event
+session.commentary.appended cannot r
+[... 3457 more characters left out]
+
+## CLAUDE
+
+The call log has a "turn_delay" record for each turn with the time to answer (`answer_ms`). Now I am starting my port 8001 server and running the call.
+
+## TOOL CALL: Bash
+
+{
+ "command": "lsof -nP -iTCP:8001 -sTCP:LISTEN || echo \"port 8001 free\"; ls /Users/LakshSarda/Desktop/kairos_project/saved_calls > /private/tmp/claude-503/s/245614123019/scratchpad/logs_before.txt; uv run --project /Users/LakshSarda/Desktop/kairos_project python -m receptionist.server --port 8001 --no-reload > /private/tmp/claude-503/s/245614123019/scratchpad/server_8001_c.log 2>&1",
+ "description": "Start a receptionist server on port 8001 without the reloader",
+ "run_in_background": true
+}
+
+## TOOL RESULT
+
+Command running in background with ID: b83hcmsec. Output is being written to: /private/tmp/claude-503/-Users-LakshSarda-Desktop-kairos-project/4c277792-f4e0-496e-b1e2-534041fc4286/tasks/b83hcmsec.output. You will be notified when it completes — do not poll that file or sleep while waiting. Read the file only if the user asks for progress, or if you need a line it prints before you can go on, such as a server's ready line or port.
+
+## TOOL CALL: Bash
+
+{
+ "command": "for i in $(seq 1 40); do curl -s -o /dev/null -w '%{http_code}' http://127.0.0.1:8001/ 2>/dev/null | grep -q 200 && break; perl -e 'select(undef,undef,undef,0.5)'; done; curl -s -o /dev/null -w 'port 8001: %{http_code}\\n' http://127.0.0.1:8001/; tail -2 /private/tmp/claude-503/s/245614123019/scratchpad/server_8001_c.log",
+ "description": "Wait until the port 8001 server answers"
+}
+
+## TOOL RESULT
+
+port 8001: 200
+2026-12-15 09:42:36,642 INFO aiohttp.access: 127.0.0.1 [15/Dec/2026:09:42:36 -0600] "GET / HTTP/1.1" 200 262 "-" "curl/8.7.1"
+2026-12-15 09:42:36,650 INFO aiohttp.access: 127.0.0.1 [15/Dec/2026:09:42:36 -0600] "GET / HTTP/1.1" 200 262 "-" "curl/8.7.1"
+
+## TOOL CALL: Bash
+
+{
+ "command": "uv run --project /Users/LakshSarda/Desktop/kairos_project python /Users/LakshSarda/Desktop/kairos_project/scripted_calls/run.py call 01_book_appointment --yes --url http://127.0.0.1:8001/ 2>&1 | tail -14",
+ "description": "Run one real call with script 01 against the port 8001 server",
+ "timeout": 300000
+}
+
+## TOOL RESULT
+
+One moment. Thanks, goodbye. You're booked for Wednesday, December 16th at nine in the morning. Have a good day!
+
+Turn delays shown on the page:
+Turn	Reply delay	Tool delay	Time to answer
+1	1099 ms	No tool	1099 ms
+2	1159 ms	No tool	1159 ms
+3	1301 ms	No tool	1301 ms
+4	1820 ms	4313 ms	6580 ms
+5	1860 ms	6874 ms	8980 ms
+6	1960 ms	17221 ms	Not measured
+7	2939 ms	2287 ms	5620 ms
+
+The server call log has every event of the call. Elapsed time: 98.2 seconds.
+[ 104.1 s] Chrome is closed.
+
+## TOOL CALL: Bash
+
+{
+ "command": "P=/Users/LakshSarda/Desktop/kairos_project; new=$(ls $P/saved_calls | grep -vxFf /private/tmp/claude-503/s/245614123019/scratchpad/logs_before.txt); echo \"$new\"; pid=$(lsof -nP -t -iTCP:8001 -sTCP:LISTEN); kill $pid; uv run --project $P python - \"$P/saved_calls/$new\" <<'EOF'\nimport json, sys\nrecs = [json.loads(l) for l in open(sys.argv[1])]\nt0 = recs[0][\"server_time_ms\"]\ncur = None\ndef flush():\n    global cur\n    if cur: print(f\"{cur[1]:6.1f}s {cur[0]}: {cur[3].strip()}\")\n    cur = None\nfor r in recs:\n    t = (r[\"server_time_ms\"] - t0) / 1000\n    k = r[\"record\"]\n    if k == \"session_event\":\n        e = r.get(\"event\", r); ty = e.get(\"type\", \"\")\n        if ty.endswith(\"transcript.delta\"):\n            who = \"caller\" if \"input\" in ty else \"recept\"\n            if cur is None or cur[0] != who or t - cur[2] > 1.5:\n                flush(); cur = [who, t, t, \"\"]\n            cur[2] = t; cur[3] += e.get(\"delta\", \"\")\n        elif ty == \"session.delegation.created\":\n            flush(); print(f\"{t:6.1f}s  >> delegation {e['delegation']['id'][-6:]} created\")\n    elif k == \"delegation_backend\":\n        flush(); print(f\"{t:6.1f}s  >> backend {r['delegation_id'][-6:]} {r['duration_ms']:.0f} ms (OpenAI {r.get('provider_latency_ms')}) sent {r.get('requests_sent')} from {r.get('answer_from')} {r['tool_calls']}\")\n    elif k in (\"delegation_write\", \"delegation_result\", \"delegation_error\"):\n        flush(); print
+[... 398 more characters left out]
+
+## TOOL RESULT
+
+2026-12-15_09-42-48_live_u1_EvOxrp3oMQfO2Lut06EbKT2RpvJx1SW0.jsonl
+   4.1s recept: Hi, I'm the AI assistant for the dental office. How can I help today?
+  10.0s caller: Hi, I'd like to book a teeth cleaning, please
+  12.5s recept: Sure,
+  12.8s  ## reply_delay {"turn": 1, "reply_delay_ms": 1099.3, "caller_end_ms": 1797349379880.7998, "reply_start_ms": 1797349380980.0999}
+  13.0s recept: can you tell me your full name?
+  15.5s  ## turn_delay {"turn": 1, "reply_delay_ms": 1099.3, "tool_delay_ms": null, "answer_ms": 1099.3}
+  19.7s caller: My name is Maria Gonzales
+  21.4s recept: M-A-R-I
+  21.7s  ## reply_delay {"turn": 2, "reply_delay_ms": 1159.2, "caller_end_ms": 1797349388720.0, "reply_start_ms": 1797349389879.2}
+  21.8s recept: -A, G-O-N-Z
+  23.8s  ## turn_delay {"turn": 2, "reply_delay_ms": 1159.2, "tool_delay_ms": null, "answer_ms": 1159.2}
+  23.8s recept: -A-L-E-S. Is that right?
+  30.0s caller: Yes, that's right
+  30.9s recept: Thank you,
+  31.4s  ## reply_delay {"turn": 3, "reply_delay_ms": 1300.5, "caller_end_ms": 1797349398180.2, "reply_start_ms": 1797349399480.7}
+  31.4s recept: Ms. Gonzales. What day would you prefer for the cleaning?
+  35.3s  ## turn_delay {"turn": 3, "
+[... 4081 more characters left out]
+
+## TOOL CALL: Bash
+
+{
+ "command": "P=/Users/LakshSarda/Desktop/kairos_project; uv run --project $P python - \"$P/saved_calls/2026-12-15_09-42-48_live_u1_EvOxrp3oMQfO2Lut06EbKT2RpvJx1SW0.jsonl\" <<'EOF'\nimport json, sys\nrecs = [json.loads(l) for l in open(sys.argv[1])]\nt0 = recs[0][\"server_time_ms\"]\ncaller_end_6 = 1797349435780.9\nprint(\"caller end of turn 6, seconds after start:\", round((caller_end_6 - t0)/1000, 2))\nfor r in recs:\n    if r[\"record\"] == \"audio_measurement\":\n        m = r.get(\"measurement\", {})\n        if m.get(\"type\") == \"audio.speech\" and m.get(\"source\") != \"microphone\" and m.get(\"edge\") == \"start\":\n            print(\"reply speech start\", round((m[\"time_ms\"] - t0)/1000, 2))\n        elif m.get(\"type\") == \"audio.speech\" and m.get(\"edge\") == \"end\" and m.get(\"source\") == \"microphone\":\n            print(\"caller speech end \", round((m[\"time_ms\"] - t0)/1000, 2))\nEOF",
+ "description": "List the speech start and end times of the page around the write turn"
+}
+
+## TOOL RESULT
+
+caller end of turn 6, seconds after start: 67.55
+reply speech start 4.29
+reply speech start 8.75
+reply speech start 12.75
+reply speech start 18.85
+reply speech start 21.65
+reply speech start 23.81
+reply speech start 27.05
+reply speech start 28.69
+reply speech start 31.25
+reply speech start 40.17
+reply speech start 44.69
+reply speech start 49.45
+reply speech start 54.07
+reply speech start 57.81
+reply speech start 64.93
+reply speech start 66.17
+reply speech start 69.51
+reply speech start 77.75
+reply speech start 82.51
+reply speech start 85.19
+
+## CLAUDE
+
+I ran one real call with script 01, and the booking completed. The server ran the booking after "Yes. Please book it", not after the goodbye. Here are the 3 numbers from this call, each measured from the caller's last word to the start of the answer:
+
+| Turn type | Time | Source |
+|---|---|---|
+| GPT-Live alone | 1.2 s | 3 turns: 1099, 1159 and 1301 ms. The value is the middle one. |
+| Read tool | 6.6 s | 1 turn: find_patient and list_open_slots, measured by the page |
+| Write | about 17.3 s | 1 turn: the booking run. I calculated the value from the call log. |
+
+**About the write number:**
+- The page did not measure the write turn. The receptionist started the answer ("You're booked") at 84.8 s, while answering the next turn. The caller's last word of the write turn was at 67.6 s.
+- The write turn had 2 backend requests, and OpenAI's processing took 9.3 s and 7.7 s. The client sent both requests a second time, but the first request answered first each time.
+- The turn that stored the booking took 9.0 s.
+
+One call gives only 1 sample for the read tool and 1 sample for the write. The write number depends mainly on slow OpenAI requests.
+
+I recommend that you put the GPT-Live and read tool numbers in the README now. I also recommend 3 more calls with script 01 before you add a write number.
+
+I stopped my port 8001 server. I did not change any file.
+
+## USER
+
+measurement only, no code change. every slow backend request
+so far was a booking request (store or run) or the request
+right after. no lookup request was ever slow. find what is
+different in those requests. show me one slow request and one
+fast request side by side: full input, tools, settings.
+
+## CLAUDE
+
+The call log does not store the full request body. So I will capture the request bodies in a scratchpad wrapper while the text test runs. The wrapper changes no project file. The wrapper records each request body, the response headers, the token counts with the cached tokens, and the time of each request.
+
+## TOOL CALL: Write
+
+{
+ "file_path": "/private/tmp/claude-503/s/245614123019/scratchpad/capture_requests.py",
+ "content": "\"\"\"Run scripted_calls/text_booking.py and save every OpenAI backend request body with its timing. No project file changes.\n\nUsage: python capture_requests.py <output JSONL path>\n\"\"\"\nimport json\nimport runpy\nimport sys\nimport time\nfrom pathlib import Path\n\nfrom openai.resources.responses import AsyncResponses\n\nPROJECT = Path(\"/Users/LakshSarda/Desktop/kairos_project\")\nout_path = Path(sys.argv[1])\noriginal = AsyncResponses.create\nnumbers = iter(range(1, 10_000))\n\n\ndef plain(value):\n    if hasattr(value, \"model_dump\"):\n        return value.model_dump(mode=\"json\", exclude_none=True)\n    return str(value)\n\n\nasync def create(self, **request):\n    number = next(numbers)\n    start = time.time()\n    raw = await original(self, **request)\n    end = time.time()\n    record = {\"number\": number, \"start\": start, \"end\": end, \"duration_ms\": round((end - start) * 1000, 1)}\n    try:\n        response = raw.parse()\n        record[\"processing_ms\"] = raw.headers.get(\"openai-processing-ms\")\n        record[\"request_id\"] = raw.headers.get(\"x-request-id\")\n        record[\"usage\"] = plain(response.usage) if response.usage else None\n        record[\"response_status\"] = response.status\n        record[\"output_types\"] = [item.type for item in response.output]\n        record[\"service_tier\"] = getattr(response, \"service_tier\", None)\n    
+[... 611 more characters left out]
+
+## TOOL RESULT
+
+File created successfully at: /private/tmp/claude-503/s/245614123019/scratchpad/capture_requests.py (file state is current in your context — no need to Read it back)
+
+## TOOL CALL: Bash
+
+{
+ "command": "S=/private/tmp/claude-503/s/245614123019/scratchpad; cd /Users/LakshSarda/Desktop/kairos_project && git status --short . | grep -v DS_Store > $S/status_before_capture.txt; for i in 1 2 3 4; do rm -f $S/capture_$i.jsonl; uv run python $S/capture_requests.py $S/capture_$i.jsonl > $S/capture_run_$i.txt 2>&1; echo \"run $i exit $?\"; done; for i in 1 2 3 4; do echo \"--- run $i\"; grep -E '\\[backend|Booking completed' $S/capture_run_$i.txt | sed -E 's/, tokens in.*tool calls/ tool calls/'; done",
+ "description": "Run the text test 4 times and capture every backend request body",
+ "timeout": 600000
+}
+
+## TOOL RESULT
+
+PreToolUse:Bash hook error: cd commands are blocked to preserve working directory. Use absolute paths instead.
+
+## TOOL CALL: Bash
+
+{
+ "command": "S=/private/tmp/claude-503/s/245614123019/scratchpad; P=/Users/LakshSarda/Desktop/kairos_project; git -C $P status --short . | grep -v DS_Store > $S/status_before_capture.txt; for i in 1 2 3 4; do rm -f $S/capture_$i.jsonl; uv run --project $P python $S/capture_requests.py $S/capture_$i.jsonl > $S/capture_run_$i.txt 2>&1; echo \"run $i exit $?\"; done; for i in 1 2 3 4; do echo \"--- run $i\"; grep -E '\\[backend|Booking completed' $S/capture_run_$i.txt | sed -E 's/, tokens in.*tool calls/ tool calls/'; done",
+ "description": "Run the text test 4 times and capture every backend request body",
+ "timeout": 600000
+}
+
+## TOOL RESULT
+
+run 1 exit 0
+run 2 exit 0
+run 3 exit 0
+run 4 exit 0
+--- run 1
+              [backend first, 1537 ms, OpenAI processing 1109.0 ms, requests sent 1, answer from 1 tool calls: ['choose_workflow']]
+              [backend book_appointment, 1411 ms, OpenAI processing 1303.0 ms, requests sent 1, answer from 1 tool calls: ['find_patient', 'list_open_slots']]
+              [backend book_appointment, 3786 ms, OpenAI processing 3606.0 ms, requests sent 1, answer from 1 tool calls: []]
+              [backend book_appointment, 2354 ms, OpenAI processing 2239.0 ms, requests sent 1, answer from 1 tool calls: ['book_appointment']]
+              [backend book_appointment, 2687 ms, OpenAI processing 2613.0 ms, requests sent 1, answer from 1 tool calls: []]
+              [backend book_appointment, 1245 ms, OpenAI processing 1175.0 ms, requests sent 1, answer from 1 tool calls: ['book_appointment']]
+              [backend book_appointment, 1556 ms, OpenAI processing 1331.0 ms, requests sent 1, answer from 1 tool calls: []]
+Appointments of Maria Gonzalez: 1 before, 2 after. Booking completed: yes.
+--- run 2
+              [backend first, 954 ms, OpenAI processing 696.0 ms, requests sent 1, answer from 1
+[... 3005 more characters left out]
+
+## TOOL CALL: Write
+
+{
+ "file_path": "/private/tmp/claude-503/s/245614123019/scratchpad/rebuild_requests.py",
+ "content": "\"\"\"Rebuild the OpenAI request bodies of the respond() requests of one saved call with the replay. No project file changes.\n\nUsage: python rebuild_requests.py <saved call log> <output JSON path>\nThe replay runs the server code. Each respond() request of the replay backend is also given to an\nOpenAIBackendClient with a capture client, which records the request body and sends nothing.\n\"\"\"\nimport asyncio\nimport json\nimport sys\nfrom pathlib import Path\nfrom types import SimpleNamespace\n\nPROJECT = Path(\"/Users/LakshSarda/Desktop/kairos_project\")\nsys.path.insert(0, str(PROJECT))\n\nfrom receptionist import settings as settings_module  # noqa: E402\nfrom receptionist.backend.openai_client import OpenAIBackendClient  # noqa: E402\nfrom replay import fakes, replay_call  # noqa: E402\n\nlog_path, out_path = Path(sys.argv[1]), Path(sys.argv[2])\nbodies = []\n\n\nclass CaptureResponses:\n    async def create(self, **request):\n        bodies[-1][\"body\"] = json.loads(json.dumps(request))\n        response = SimpleNamespace(output=[], usage=None)\n        return SimpleNamespace(parse=lambda: response, headers={})\n\n\ncapture_sdk = SimpleNamespace(responses=SimpleNamespace(with_raw_response=CaptureResponses()))\noriginal_respond = fakes.ReplayBackendClient.respond\n\n\nasync def respond(self, prompt, conversation, tools):\n    task = asyncio.current_task()\n    bodies
+[... 700 more characters left out]
+
+## TOOL RESULT
+
+File created successfully at: /private/tmp/claude-503/s/245614123019/scratchpad/rebuild_requests.py (file state is current in your context — no need to Read it back)
+
+## TOOL CALL: Bash
+
+{
+ "command": "S=/private/tmp/claude-503/s/245614123019/scratchpad; P=/Users/LakshSarda/Desktop/kairos_project; uv run --project $P python $S/rebuild_requests.py $P/saved_calls/2026-12-15_09-42-48_live_u1_EvOxrp3oMQfO2Lut06EbKT2RpvJx1SW0.jsonl $S/rebuilt_bodies.json 2>&1 | tail -12",
+ "description": "Rebuild the request bodies of the last real call with the replay",
+ "timeout": 300000
+}
+
+## TOOL RESULT
+
+replay tools: book_appointment 0.0 ms; tool delay 432.6 ms
+  Delegation item_EvOzC93M4kCcL8qeZqGC2
+    saved tools:  find_patient 0.2 ms; tool delay 2286.6 ms
+    replay tools: find_patient 0.1 ms; tool delay 57.5 ms
+  Tool runs outside a delegation: get_office_info 0.6 ms
+  Problems: 0
+5 request bodies in /private/tmp/claude-503/s/245614123019/scratchpad/rebuilt_bodies.json
+0 delegation item_EvOyafdt5Ntlha3tVTlOG 2478 instruction characters, 7 input items
+1 delegation item_EvOyafdt5Ntlha3tVTlOG 3548 instruction characters, 7 input items
+2 delegation item_EvOyn1MDi01o8OvtKcvc2 5288 instruction characters, 9 input items
+3 delegation item_EvOyywpvsLBczAfCQLKvz 6352 instruction characters, 11 input items
+4 delegation item_EvOzC93M4kCcL8qeZqGC2 6237 instruction characters, 13 input items
+
+## TOOL CALL: Write
+
+{
+ "file_path": "/private/tmp/claude-503/s/245614123019/scratchpad/send_bodies.py",
+ "content": "\"\"\"Send saved request bodies to the OpenAI Responses API and print the time of each request. No tool runs.\n\nUsage: python send_bodies.py <bodies JSON> <rounds> <index> [<index> ...]\n\"\"\"\nimport asyncio\nimport json\nimport sys\nimport time\nfrom pathlib import Path\n\nPROJECT = Path(\"/Users/LakshSarda/Desktop/kairos_project\")\nsys.path.insert(0, str(PROJECT))\n\nfrom openai import AsyncOpenAI  # noqa: E402\n\nfrom receptionist.settings import get_settings  # noqa: E402\n\nbodies = json.loads(Path(sys.argv[1]).read_text())\nrounds = int(sys.argv[2])\nindexes = [int(value) for value in sys.argv[3:]]\n\n\nasync def main():\n    client = AsyncOpenAI(api_key=get_settings().openai_api_key, max_retries=0)\n    for round_number in range(1, rounds + 1):\n        for index in indexes:\n            body = bodies[index][\"body\"]\n            start = time.perf_counter()\n            raw = await client.responses.with_raw_response.create(**body)\n            duration = (time.perf_counter() - start) * 1000\n            response = raw.parse()\n            usage = response.usage\n            calls = [item.name for item in response.output if item.type == \"function_call\"]\n            print(\n                f\"round {round_number} body {index}: {duration:6.0f} ms, OpenAI processing {raw.headers.get('openai-processing-ms')} ms, \"\n                f\"in {usage.input_tokens} (cached {usa
+[... 244 more characters left out]
+
+## TOOL RESULT
+
+File created successfully at: /private/tmp/claude-503/s/245614123019/scratchpad/send_bodies.py (file state is current in your context — no need to Read it back)
+
+## TOOL CALL: Bash
+
+{
+ "command": "S=/private/tmp/claude-503/s/245614123019/scratchpad; uv run --project /Users/LakshSarda/Desktop/kairos_project python $S/send_bodies.py $S/rebuilt_bodies.json 3 3 4 2 2>&1 | tail -12",
+ "description": "Send the slow, fast and store request bodies to OpenAI 3 times each",
+ "timeout": 300000
+}
+
+## TOOL RESULT
+
+round 1 body 3:   7768 ms, OpenAI processing 7487 ms, in 2667 (cached 2664), out 35, reasoning 0, tool calls ['book_appointment']
+round 1 body 4:   1146 ms, OpenAI processing 1062 ms, in 2691 (cached 2688), out 10, reasoning 0, tool calls []
+round 1 body 2:    913 ms, OpenAI processing 833 ms, in 2365 (cached 2362), out 35, reasoning 0, tool calls ['book_appointment']
+round 2 body 3:   7701 ms, OpenAI processing 7622 ms, in 2667 (cached 2664), out 35, reasoning 0, tool calls ['book_appointment']
+round 2 body 4:   1534 ms, OpenAI processing 1453 ms, in 2691 (cached 2688), out 28, reasoning 0, tool calls []
+round 2 body 2:    854 ms, OpenAI processing 766 ms, in 2365 (cached 2362), out 35, reasoning 0, tool calls ['book_appointment']
+round 3 body 3:  10659 ms, OpenAI processing 10482 ms, in 2667 (cached 2664), out 35, reasoning 0, tool calls ['book_appointment']
+round 3 body 4:   2323 ms, OpenAI processing 2234 ms, in 2691 (cached 2688), out 7, reasoning 0, tool calls []
+round 3 body 2:   1336 ms, OpenAI processing 1239 ms, in 2365 (cached 2362), out 35, reasoning 0, tool calls ['book_appointment']
+
+## TOOL CALL: Bash
+
+{
+ "command": "uv run --project /Users/LakshSarda/Desktop/kairos_project python - <<'EOF'\nimport json, difflib\nb = json.load(open(\"/private/tmp/claude-503/s/245614123019/scratchpad/rebuilt_bodies.json\"))\nfor i in (2, 3, 4):\n    body = b[i][\"body\"]\n    print(f\"=== body {i}: keys {sorted(body)}; model {body['model']}; reasoning {body.get('reasoning')}; parallel {body.get('parallel_tool_calls')}; tools {[t['name'] for t in body['tools']]}\")\nprint(\"\\n=== instruction diff, body 2 -> body 3\")\nfor line in difflib.unified_diff(b[2][\"body\"][\"instructions\"].splitlines(), b[3][\"body\"][\"instructions\"].splitlines(), lineterm=\"\", n=0):\n    print(line[:400])\nprint(\"\\n=== instruction diff, body 3 -> body 4\")\nfor line in difflib.unified_diff(b[3][\"body\"][\"instructions\"].splitlines(), b[4][\"body\"][\"instructions\"].splitlines(), lineterm=\"\", n=0):\n    print(line[:400])\nprint(\"\\n=== input of body 3\")\nfor item in b[3][\"body\"][\"input\"]: print(\" \", item)\nprint(\"=== input of body 4 (last 2 items)\")\nfor item in b[4][\"body\"][\"input\"][-2:]: print(\" \", item)\nprint(\"tools equal 3 vs 4:\", b[3][\"body\"][\"tools\"] == b[4][\"body\"][\"tools\"], \"| 2 vs 3:\", b[2][\"body\"][\"tools\"] == b[3][\"body\"][\"tools\"])\nEOF",
+ "description": "Compare the settings, tools, instructions and input of the 3 bodies"
+}
+
+## TOOL RESULT
+
+=== body 2: keys ['input', 'instructions', 'model', 'parallel_tool_calls', 'reasoning', 'tools']; model gpt-6-luna; reasoning {'effort': 'none'}; parallel True; tools ['find_patient', 'create_patient', 'list_open_slots', 'book_appointment', 'choose_workflow']
+=== body 3: keys ['input', 'instructions', 'model', 'parallel_tool_calls', 'reasoning', 'tools']; model gpt-6-luna; reasoning {'effort': 'none'}; parallel True; tools ['find_patient', 'create_patient', 'list_open_slots', 'book_appointment', 'choose_workflow']
+=== body 4: keys ['input', 'instructions', 'model', 'parallel_tool_calls', 'reasoning', 'tools']; model gpt-6-luna; reasoning {'effort': 'none'}; parallel True; tools ['find_patient', 'create_patient', 'list_open_slots', 'book_appointment', 'choose_workflow']
+
+=== instruction diff, body 2 -> body 3
+--- 
++++ 
+@@ -41,0 +42,3 @@
++{"tool": "book_appointment", "arguments": {"patient_id": "patient-1", "slot_id": "slot-1", "reason": "teeth cleaning"}, "result": {"ok": false, "error_code": "confirmation_required", "stored_write": {"tool": "book_appointment", "arguments": {"patient_id": "patient-1", "slot_id": "slot-1", "reason": "teeth cleaning"}}, "error": "The server stored the
+[... 2440 more characters left out]
+
+## TOOL CALL: Bash
+
+{
+ "command": "S=/private/tmp/claude-503/s/245614123019/scratchpad; uv run --project /Users/LakshSarda/Desktop/kairos_project python - <<'EOF'\nimport json, copy\nS = \"/private/tmp/claude-503/s/245614123019/scratchpad\"\nb = json.load(open(f\"{S}/rebuilt_bodies.json\"))\nbody = b[3][\"body\"]\ntext = body[\"instructions\"]\nlines = text.split(\"\\n\")\nstored_line = next(l for l in lines if '\"error_code\": \"confirmation_required\"' in l)\nnote_start = text.index(\"\\n\\nA write waits for the caller's yes\")\nno_note = text[:note_start]\nvariants = {\n    \"body 3 unchanged\": text,\n    \"A: without the pending write note\": no_note,\n    \"B: without the stored-write result line\": text.replace(stored_line + \"\\n\", \"\"),\n    \"C: without both\": no_note.replace(stored_line + \"\\n\", \"\").replace(\"\\n\" + stored_line, \"\"),\n}\nout = []\nfor name, instructions in variants.items():\n    v = copy.deepcopy(body); v[\"instructions\"] = instructions\n    out.append({\"task\": name, \"body\": v})\n    print(name, len(instructions), \"characters\")\njson.dump(out, open(f\"{S}/variants.json\", \"w\"))\nprint(repr(text[note_start:]))\nEOF\nuv run --project /Users/LakshSarda/Desktop/kairos_project python $S/send_bodies.py $S/variants.json 3 0 1 2 3 2>&1 | tail -12",
+ "description": "Build 3 changed copies of the slow body and send each to OpenAI 3 times",
+ "timeout": 400000
+}
+
+## TOOL RESULT
+
+body 3 unchanged 6352 characters
+A: without the pending write note 5846 characters
+B: without the stored-write result line 5794 characters
+C: without both 5288 characters
+'\n\nA write waits for the caller\'s yes: book_appointment with the arguments {"patient_id": "patient-1", "reason": "teeth cleaning", "slot_id": "slot-1"}. Only a clear yes to the details counts, such as "yes" or "yes, please". When the caller says a clear yes after the reading of the details, call book_appointment again with the same arguments. A thank-you or a goodbye is not a yes. For any answer that is not a clear yes, do not call book_appointment. Read the details and ask the caller again to say yes.'
+round 1 body 0:   7845 ms, OpenAI processing 7673 ms, in 2667 (cached 2664), out 35, reasoning 0, tool calls ['book_appointment']
+round 1 body 1:   1091 ms, OpenAI processing 999 ms, in 2541 (cached 0), out 35, reasoning 0, tool calls ['book_appointment']
+round 1 body 2:   2342 ms, OpenAI processing 2260 ms, in 2521 (cached 0), out 35, reasoning 0, tool calls ['book_appointment']
+round 1 body 3:   2320 ms, OpenAI processing 2246 ms, in 2395 (cached 2362), out 35, reasoning 0, tool calls ['book_appointment']
+roun
+[... 1036 more characters left out]
+
+## TOOL CALL: Bash
+
+{
+ "command": "S=/private/tmp/claude-503/s/245614123019/scratchpad; P=/Users/LakshSarda/Desktop/kairos_project; uv run --project $P python $S/rebuild_requests.py $P/saved_calls/2026-12-15_08-56-40_live_u2_EvOFEp3oMcwkgpEywu2ahGgWxDx6g8Iq.jsonl $S/rebuilt_call2.json 2>&1 | grep -E 'Problems|request bodies|^[0-9] '",
+ "description": "Rebuild the request bodies of the second real call",
+ "timeout": 300000
+}
+
+## TOOL RESULT
+
+Problems: 0
+5 request bodies in /private/tmp/claude-503/s/245614123019/scratchpad/rebuilt_call2.json
+0 delegation item_EvOFx1o5I6lYlmOkzLQWL 2478 instruction characters, 9 input items
+1 delegation item_EvOFx1o5I6lYlmOkzLQWL 3548 instruction characters, 9 input items
+2 delegation item_EvOGANyDABDYMgXY49WFD 5288 instruction characters, 11 input items
+3 delegation item_EvOGM5U55BKJFn3JvSxo1 6352 instruction characters, 13 input items
+4 delegation item_EvOGYHPuLlrCrKjNhlzR8 6831 instruction characters, 15 input items
+
+## TOOL CALL: Bash
+
+{
+ "command": "S=/private/tmp/claude-503/s/245614123019/scratchpad; uv run --project /Users/LakshSarda/Desktop/kairos_project python $S/send_bodies.py $S/rebuilt_call2.json 3 2 3 4 2>&1 | tail -9",
+ "description": "Send the store, wait and run request bodies of the second call 3 times each",
+ "timeout": 400000
+}
+
+## TOOL RESULT
+
+File "/Users/LakshSarda/Desktop/kairos_project/.venv/lib/python3.12/site-packages/openai/resources/responses/responses.py", line 3450, in create
+    return await self._post(
+           ^^^^^^^^^^^^^^^^^
+  File "/Users/LakshSarda/Desktop/kairos_project/.venv/lib/python3.12/site-packages/openai/_base_client.py", line 2095, in post
+    return await self.request(cast_to, opts, stream=stream, stream_cls=stream_cls)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/Users/LakshSarda/Desktop/kairos_project/.venv/lib/python3.12/site-packages/openai/_base_client.py", line 1880, in request
+    raise self._make_status_error_from_response(err.response) from None
+openai.InternalServerError: Error code: 503 - Our servers are currently overloaded. Please try again later.
+
+## TOOL CALL: Bash
+
+{
+ "command": "S=/private/tmp/claude-503/s/245614123019/scratchpad; uv run --project /Users/LakshSarda/Desktop/kairos_project python $S/send_bodies.py $S/rebuilt_call2.json 3 2 3 4 2>&1 | grep -E '^round|Error' | tail -10",
+ "description": "Send the second call's bodies again after the 503 error",
+ "timeout": 400000
+}
+
+## TOOL RESULT
+
+round 1 body 2:   1743 ms, OpenAI processing 1530 ms, in 2382 (cached 2379), out 49, reasoning 0, tool calls ['find_patient', 'list_open_slots']
+round 1 body 3:    926 ms, OpenAI processing 846 ms, in 2679 (cached 2676), out 35, reasoning 0, tool calls ['book_appointment']
+openai.InternalServerError: Error code: 503 - Our servers are currently overloaded. Please try again later.
+
+## TOOL CALL: Bash
+
+{
+ "command": "S=/private/tmp/claude-503/s/245614123019/scratchpad; uv run --project /Users/LakshSarda/Desktop/kairos_project python - <<'EOF'\nimport json\nS = \"/private/tmp/claude-503/s/245614123019/scratchpad\"\nb = json.load(open(f\"{S}/rebuilt_bodies.json\"))\nslow, fast = b[3][\"body\"], b[4][\"body\"]\nout = [\"# Slow and fast backend request of call 2026-12-15_09-42-48\", \"\",\n\"Slow: delegation CQLKvz, first request (book_appointment run). Real call: 9382 ms, OpenAI processing 9315 ms. Resent 3 times: 7768, 7701, 10659 ms.\",\n\"Fast: delegation eZqGC2, first request (find_patient). Real call: 904 ms, OpenAI processing 728 ms. Resent 3 times: 1146, 1534, 2323 ms.\", \"\",\n\"## Settings\", \"\", \"| Setting | Slow | Fast |\", \"|---|---|---|\"]\nfor key in (\"model\", \"reasoning\", \"parallel_tool_calls\"):\n    out.append(f\"| {key} | `{json.dumps(slow.get(key))}` | `{json.dumps(fast.get(key))}` |\")\nout.append(f\"| tools | {', '.join(t['name'] for t in slow['tools'])} | {', '.join(t['name'] for t in fast['tools'])} |\")\nout.append(f\"| tool descriptions equal | {slow['tools'] == fast['tools']} | |\")\nfor name, body in ((\"Slow\", slow), (\"Fast\", fast)):\n    out += [\"\", f\"## {name}: instructions\", \"\", \"```\", body[\"instructions\"], \"```\", \"\", f\"## {name}: input\", \"\", \"```json\", json.dumps(body[\"input\"], indent=1, ensure_ascii=False), \"```\"]\nout += [\"\", \"## Tools (both requests)\", \"\", \"```json\", json.dumps(slow[\"tools\"], ind
+[... 200 more characters left out]
+
+## TOOL RESULT
+
+written
+
+## CLAUDE
+
+The slow requests are slow because of their content, not because of random delays at OpenAI. A booking request is slow when the instructions contain both the stored-booking tool result and the pending write note.
+
+**Slow and fast request compared**
+
+| | Slow: booking run | Fast: find_patient lookup |
+|---|---|---|
+| Model and settings | gpt-6-luna, effort "none", parallel tool calls | the same |
+| Tools | the same 5 tool descriptions | the same |
+| Input | 11 transcript messages | 13 transcript messages |
+| Tokens | 2667 in (2664 cached), 35 out, 0 reasoning | 2691 in, 7 to 28 out, 0 reasoning |
+| Stored-booking tool result (`"ok": false`, `confirmation_required`) | yes | no |
+| Pending write note ("A write waits for the caller's yes ...") | yes | no |
+| Real call | 9382 ms | 904 ms |
+| Sent again 3 times | 7768, 7701, 10659 ms | 1146, 1534, 2323 ms |
+
+**Copies of the slow request, each sent 3 times**
+
+| Copy | Times |
+|---|---|
+| Unchanged | 7845, 8519, 11556 ms |
+| Without the pending write note | 1091, 2007, 1197 ms |
+| Without the stored-booking result | 2342, 1770, 1126 ms |
+| Without both | 2320, 1947, 1468 ms |
+
+**Not explained yet:** In the earlier real calls, some store requests were also slow, but a store request has no pending write note. I rebuilt one such request and sent the request again. That request took 1.7 s, and the model called different tools than in the real call. Then OpenAI returned "503 overloaded" errors, so I stopped.
+
+Both full request bodies are in `/private/tmp/claude-503/s/245614123019/scratchpad/slow_vs_fast_request.md`. I did not change any project file.
+
+## USER
+
+fix: while a write is pending, leave the saved tool result of
+the stored booking out of the backend request. keep the note.
+run the text test 2 times, then one real booking call with
+script 01. give me the 3 README numbers and commit.
+
+## CLAUDE
+
+I will write the test first. While a booking is pending, the next backend request must keep the pending write note and leave out the stored-booking result. Other earlier results, such as find_patient, must stay.
+
+## TOOL CALL: Bash
+
+{
+ "command": "git status --short . | grep -v DS_Store; grep -n 'def _workflow_prompt' -A10 receptionist/listeners/delegation.py; grep -n 'def _remember_tool_results' -A5 receptionist/listeners/delegation.py",
+ "description": "Check the working tree and read the prompt builder"
+}
+
+## TOOL RESULT
+
+352:def _workflow_prompt(selected: SelectedWorkflow, state: _CallState) -> str:
+353-    parts = [selected.prompt, SWITCH_NOTE.format(names=", ".join(workflow_set.names()), current=selected.name)]
+354-    if state.tool_history:
+355-        parts.append(EARLIER_RESULTS_NOTE.format(results=earlier_results_text(state.tool_history)))
+356-    stored = state.pending.current
+357-    if stored is not None:
+358-        arguments = json.dumps(stored.arguments, sort_keys=True)
+359-        parts.append(PENDING_NOTE.format(tool=stored.tool_name, arguments=arguments))
+360-    return "\n\n".join(parts)
+361-
+362-
+346:def _remember_tool_results(state: _CallState, tool_calls: Sequence[ToolCall], tool_results: Sequence[ToolResult]) -> None:
+347-    for tool_call, tool_result in zip(tool_calls, tool_results):
+348-        if tool_call.name != SELECTION_TOOL_NAME:
+349-            state.tool_history.append({"tool": tool_call.name, "arguments": dict(tool_call.arguments), "result": tool_result.output})
+350-
+351-
+
+## TOOL CALL: Bash
+
+{
+ "command": "cat >> tests/test_delegation.py <<'EOF'\n\n\n# ---------------------------------------------------------------- the earlier results while a write is pending\n\n\nasync def test_a_pending_write_leaves_the_stored_write_result_out_of_the_earlier_results(backend):\n    \"\"\"OpenAI answered slowly when the prompt had the stored write result and the pending note together.\"\"\"\n    call = make_call()\n    await start(call)\n    await first_booking_request(call, backend)\n    backend.add(say(\"Shall I book the visit?\"))\n    await feed(call, receptionist(READING), caller(\" Hmm.\"), delegation_created(\"item_2\"))\n    await settle(call)\n\n    prompt = backend.requests[-1][\"prompt\"]\n    assert \"A write waits for the caller's yes\" in prompt\n    assert CONFIRMATION_REQUIRED not in prompt\n    assert CONFIRMATION_STILL_REQUIRED not in prompt\n    # The other earlier results stay.\n    assert '\"tool\": \"find_patient\"' in prompt\n    assert '\"tool\": \"list_open_slots\"' in prompt\n\n\nasync def test_after_the_write_ran_the_earlier_results_have_every_result(backend):\n    call = make_call()\n    await start(call)\n    await first_booking_request(call, backend)\n    await read_and_hear_yes(call)\n    backend.add(calls((\"book_appointment\", BOOKING)), say(\"You're booked.\"))\n    await feed(call, delegation_created(\"item_2\"))\n    await settle(call)\n    backend.add(say(\"Anything else?\"))\n    await feed(call, receptionist(\"You're booked.\"), caller(\" T
+[... 514 more characters left out]
+
+## TOOL RESULT
+
+FAILED tests/test_delegation.py::test_a_pending_write_leaves_the_stored_write_result_out_of_the_earlier_results
+1 failed, 1 passed, 40 deselected in 0.28s
+
+## CLAUDE
+
+The first test fails as expected. The second test passes already, and the second test checks that the fix leaves out no other result. Now the code.
+
+## TOOL CALL: Bash
+
+{
+ "command": "python3 - <<'EOF'\nfrom pathlib import Path\np = Path(\"receptionist/listeners/delegation.py\"); s = p.read_text()\ndef rep(old, new):\n    global s\n    assert s.count(old) == 1, old\n    s = s.replace(old, new)\nrep('''def _workflow_prompt(selected: SelectedWorkflow, state: _CallState) -> str:\n    parts = [selected.prompt, SWITCH_NOTE.format(names=\", \".join(workflow_set.names()), current=selected.name)]\n    if state.tool_history:\n        parts.append(EARLIER_RESULTS_NOTE.format(results=earlier_results_text(state.tool_history)))\n    stored = state.pending.current''', '''def _is_stored_write_result(entry: dict, stored: PendingWrite) -> bool:\n    \"\"\"Return True when the history entry is a STORE or WAIT result of the stored write.\"\"\"\n    result = entry.get(\"result\")\n    return (\n        entry.get(\"tool\") == stored.tool_name\n        and isinstance(result, dict)\n        and result.get(\"error_code\") in (CONFIRMATION_REQUIRED, CONFIRMATION_STILL_REQUIRED)\n        and same_details(entry.get(\"arguments\") or {}, stored.arguments)\n    )\n\n\ndef _workflow_prompt(selected: SelectedWorkflow, state: _CallState) -> str:\n    \"\"\"Return the workflow prompt with the notes.\n\n    While a write is pending, the earlier results leave out the STORE and WAIT results of the stored\n    write. PENDING_NOTE states the stored write. With both texts in one prompt, the OpenAI backend model\n    answered in 7 to 12 seconds. Without one of the two texts, the s
+[... 1110 more characters left out]
+
+## TOOL RESULT
+
+533 passed in 32.80s
+
+## CLAUDE
+
+All 533 tests pass. Now I am running the text test 2 times.
+
+## TOOL CALL: Bash
+
+{
+ "command": "S=/private/tmp/claude-503/s/245614123019/scratchpad; P=/Users/LakshSarda/Desktop/kairos_project; for i in 1 2; do uv run --project $P python $P/scripted_calls/text_booking.py > $S/fix_run_$i.txt 2>&1; echo \"run $i exit $?\"; done; for i in 1 2; do echo \"--- run $i\"; grep -E '\\[backend|delegation_write|Booking completed|Traceback' $S/fix_run_$i.txt | sed -E 's/, tokens in [0-9]+, out [0-9]+, reasoning [0-9]+//; s/requests sent ([0-9]), answer from ([0-9])/sent \\1 from \\2/'; done; git -C $P status --short . | grep -v DS_Store",
+ "description": "Run the text test 2 times and check the working tree",
+ "timeout": 600000
+}
+
+## TOOL RESULT
+
+run 1 exit 0
+run 2 exit 0
+--- run 1
+              [backend first, 1179 ms, OpenAI processing 815.0 ms, sent 1 from 1, tool calls: ['choose_workflow']]
+              [backend book_appointment, 2137 ms, OpenAI processing 2035.0 ms, sent 1 from 1, tool calls: ['find_patient', 'list_open_slots']]
+              [backend book_appointment, 2257 ms, OpenAI processing 2177.0 ms, sent 1 from 1, tool calls: []]
+              [backend book_appointment, 2244 ms, OpenAI processing 2164.0 ms, sent 1 from 1, tool calls: ['book_appointment']]
+              [delegation_write: {'tool': 'book_appointment', 'action': 'stored'}]
+              [backend book_appointment, 2315 ms, OpenAI processing 2238.0 ms, sent 1 from 1, tool calls: []]
+              [backend book_appointment, 756 ms, OpenAI processing 685.0 ms, sent 1 from 1, tool calls: ['book_appointment']]
+              [delegation_write: {'tool': 'book_appointment', 'action': 'ran', 'is_error': False}]
+              [backend book_appointment, 1551 ms, OpenAI processing 1463.0 ms, sent 1 from 1, tool calls: []]
+Appointments of Maria Gonzalez: 1 before, 2 after. Booking completed: yes.
+--- run 2
+              [backend first, 882 ms, OpenAI processing
+[... 1112 more characters left out]
+
+## TOOL CALL: Bash
+
+{
+ "command": "lsof -nP -iTCP:8001 -sTCP:LISTEN || echo \"port 8001 free\"; ls /Users/LakshSarda/Desktop/kairos_project/saved_calls > /private/tmp/claude-503/s/245614123019/scratchpad/logs_before.txt; uv run --project /Users/LakshSarda/Desktop/kairos_project python -m receptionist.server --port 8001 --no-reload > /private/tmp/claude-503/s/245614123019/scratchpad/server_8001_d.log 2>&1",
+ "description": "Start a receptionist server on port 8001 without the reloader",
+ "run_in_background": true
+}
+
+## TOOL CALL: Bash
+
+{
+ "command": "for i in $(seq 1 40); do curl -s -o /dev/null -w '%{http_code}' http://127.0.0.1:8001/ 2>/dev/null | grep -q 200 && break; perl -e 'select(undef,undef,undef,0.5)'; done; curl -s -o /dev/null -w 'port 8001: %{http_code}\\n' http://127.0.0.1:8001/ && uv run --project /Users/LakshSarda/Desktop/kairos_project python /Users/LakshSarda/Desktop/kairos_project/scripted_calls/run.py call 01_book_appointment --yes --url http://127.0.0.1:8001/ 2>&1 | tail -13",
+ "description": "Wait for the server and run one real call with script 01",
+ "timeout": 300000
+}
+
+## TOOL RESULT
+
+Command running in background with ID: bwb6mpbq6. Output is being written to: /private/tmp/claude-503/-Users-LakshSarda-Desktop-kairos-project/4c277792-f4e0-496e-b1e2-534041fc4286/tasks/bwb6mpbq6.output. You will be notified when it completes — do not poll that file or sleep while waiting. Read the file only if the user asks for progress, or if you need a line it prints before you can go on, such as a server's ready line or port.
+
+## TOOL RESULT
+
+port 8001: 200
+
+Turn delays shown on the page:
+Turn	Reply delay	Tool delay	Time to answer
+1	1219 ms	No tool	1219 ms
+2	1479 ms	No tool	1479 ms
+3	1521 ms	No tool	1521 ms
+4	2000 ms	6325 ms	8440 ms
+5	1440 ms	15801 ms	Not measured
+6	2960 ms	3027 ms	6260 ms
+7	1941 ms	2877 ms	4800 ms
+
+The server call log has every event of the call. Elapsed time: 98.3 seconds.
+[ 104.3 s] Chrome is closed.
+
+## TOOL CALL: Bash
+
+{
+ "command": "P=/Users/LakshSarda/Desktop/kairos_project; new=$(ls $P/saved_calls | grep -vxFf /private/tmp/claude-503/s/245614123019/scratchpad/logs_before.txt); echo \"$new\"; pid=$(lsof -nP -t -iTCP:8001 -sTCP:LISTEN); kill $pid; uv run --project $P python - \"$P/saved_calls/$new\" <<'EOF'\nimport json, sys\nrecs = [json.loads(l) for l in open(sys.argv[1])]\nt0 = recs[0][\"server_time_ms\"]\ncur = None\ndef flush():\n    global cur\n    if cur: print(f\"{cur[1]:6.1f}s {cur[0]}: {cur[3].strip()}\")\n    cur = None\nfor r in recs:\n    t = (r[\"server_time_ms\"] - t0) / 1000\n    k = r[\"record\"]\n    if k == \"session_event\":\n        e = r.get(\"event\", r); ty = e.get(\"type\", \"\")\n        if ty.endswith(\"transcript.delta\"):\n            who = \"caller\" if \"input\" in ty else \"recept\"\n            if cur is None or cur[0] != who or t - cur[2] > 1.5:\n                flush(); cur = [who, t, t, \"\"]\n            cur[2] = t; cur[3] += e.get(\"delta\", \"\")\n        elif ty == \"session.delegation.created\":\n            flush(); print(f\"{t:6.1f}s  >> delegation {e['delegation']['id'][-6:]} created\")\n    elif k == \"delegation_backend\":\n        flush(); print(f\"{t:6.1f}s  >> backend {r['delegation_id'][-6:]} {r['duration_ms']:.0f} ms (OpenAI {r.get('provider_latency_ms')}) sent {r.get('requests_sent')} from {r.get('answer_from')} {r['tool_calls']}\")\n    elif k in (\"delegation_write\", \"delegation_result\", \"delegation_error\"):\n        flush(); print
+[... 420 more characters left out]
+
+## TOOL RESULT
+
+2026-12-15_09-56-12_live_u1_EvPAqp3oN19BfL8CSYcmQUndts2LDUSb.jsonl
+   3.6s recept: Hi, I'm the AI assistant for the dental office. How can I help today?
+  10.8s caller: Hi, I'd like to book a teeth cleaning, please
+  13.4s recept: Sure.
+  13.6s  ## reply_delay {"turn": 1, "reply_delay_ms": 1219.0, "caller_end_ms": 1797350185012.7998}
+  13.6s recept: May I have your full name?
+  15.8s  ## turn_delay {"turn": 1, "reply_delay_ms": 1219.0, "tool_delay_ms": null, "answer_ms": 1219.0}
+  20.4s caller: My name is Maria Gonzalez
+  22.4s recept: Thank you. Let
+  22.7s  ## reply_delay {"turn": 2, "reply_delay_ms": 1479.1, "caller_end_ms": 1797350193852.0999}
+  22.7s recept: me spell that back: M A R I A, G O N Z A L E Z.
+  29.4s  ## turn_delay {"turn": 2, "reply_delay_ms": 1479.1, "tool_delay_ms": null, "answer_ms": 1479.1}
+  29.8s recept: Is that correct?
+  30.7s caller: Yes, that's right
+  31.8s recept: Thanks, Maria.
+  32.2s  ## reply_delay {"turn": 3, "reply_delay_ms": 1520.5, "caller_end_ms": 1797350203312.0}
+  32.5s recept: What day would you prefer for your cleaning?
+  35.2s  ## turn_delay {"turn": 3, "reply_delay_ms": 1520.5, "tool_delay_ms": null, "answer_ms": 1520.5}
+  41.8s caller:
+[... 3389 more characters left out]
+
+## TOOL CALL: Bash
+
+{
+ "command": "P=/Users/LakshSarda/Desktop/kairos_project; git -C $P status --short . | grep -v DS_Store; git -C $P add receptionist/listeners/delegation.py tests/test_delegation.py && git -C $P commit -q -m \"Leave the stored write result out of the earlier results while the write is pending\n\nWhile a write waits for the caller's yes, the backend prompt keeps the\npending write note and leaves out the STORE and WAIT results of the stored\nwrite. With both texts in one prompt, the OpenAI backend model answered in\n7 to 12 seconds. Without one of the two texts, the same request took 1 to\n2 seconds.\" && git -C $P log --oneline -1",
+ "description": "Commit the fix and its tests"
+}
+
+## TOOL RESULT
+
+M README.md
+ M receptionist/listeners/delegation.py
+ M tests/test_delegation.py
+6904ccf Leave the stored write result out of the earlier results while the write is pending
+
+## CLAUDE
+
+I made the fix and committed the fix as commit 6904ccf. All 533 tests pass. The booking completed in both text runs and in the real call.
+
+**README numbers from the real call** (caller's last word to the start of the answer):
+
+| Turn type | Time |
+|---|---|
+| GPT-Live alone | 1.5 s (3 turns: 1219, 1479 and 1521 ms; 1.5 s is the middle value) |
+| Read tool | 8.4 s (1 turn) |
+| Write (booking run) | 4.8 s (1 turn) |
+
+**Effect of the fix:** Before the fix, the requests with the pending write note took 7.7 to 11.6 s. In this call, the same 2 requests took 0.9 s and 1.4 s. Other requests were still slow:
+
+- A repeated find_patient and list_open_slots request took 4.4 s. This is the first slow lookup so far.
+- The store request took 6.0 s, and the request after the store took 5.3 s.
+- The client sent all 3 slow requests a second time. Each time, the first request answered first.
+
+**Finding for you:** The server ran the booking after "Great, thank you. Bye".
+
+- The caller said "Yes, please book it" at 68.1 s, at the same moment as the store. The server had not sent the confirmation question yet, so that yes correctly did not count.
+- After the reading, the backend model treated "Great, thank you. Bye" as a yes, despite the clear-yes rule.
+
+README.md has uncommitted changes that I did not make, so I left README.md out of the commit.
+

@@ -1,0 +1,1083 @@
+# Session 11: voice call fixes
+
+Generated from the Claude Code session file. Long tool inputs and tool outputs are shortened.
+Paths and file lists outside the project folder are left out.
+
+## USER
+
+4 fixes from my voice call (log 2026-12-15_10-31-47). tests first.
+1. the server booked after "When did I say it's a cleaning and
+   an exam". check the caller's agreement in code: run the write
+   only when the caller's reply contains a clear agreement word
+   (english and spanish) and is not a question. otherwise ask again.
+2. never take the reason for a visit from an old appointment.
+   ask the caller.
+3. one delegation may change the workflow at most once.
+4. a weekday name said on that same weekday: ask "today or next
+   week?".
+run the text test once, commit.
+
+## CLAUDE
+
+I will read the call log and the server code first.
+
+## TOOL CALL: Bash
+
+{
+ "command": "git log --oneline -8 -- . && git status --short . | head -20 && git ls-files . | grep -v transcripts/ | head -100 && find . -name \"*2026-12-15_10-31-47*\" -not -path \"*/node_modules/*\" | head",
+ "description": "List project files, recent commits and the call log location"
+}
+
+## TOOL CALL: Bash
+
+{
+ "command": "ls -la && ls graphify-out 2>/dev/null | head; grep -rniE \"weekday|delegat|confirm\" --include=*.py --include=*.js --include=*.ts --include=*.md -l . 2>/dev/null | grep -v node_modules | head -40",
+ "description": "List the project folder and find files that mention the affected behaviour"
+}
+
+## TOOL RESULT
+
+6904ccf Leave the stored write result out of the earlier results while the write is pending
+5cdae36 Delete placeholder/ and docs/sector_edits.md
+606f6ca Add the transcripts of 10 sessions
+88c4038 Start the reading at the confirmation question, log OpenAI processing time, repeat slow requests
+a5e352f Add the transcripts folder with a list of the sessions
+3d0e92f Select the sector with SECTOR and add the physical therapy sector
+18ff3dc Fix replay order, delegation prompt order and transcript bubbles
+31760d4 Add the OPENAI_REASONING_EFFORT setting and log tokens of each backend request
+ M README.md
+?? .DS_Store
+?? docs/.DS_Store
+?? receptionist/.DS_Store
+?? replay/.DS_Store
+?? scripted_calls/.DS_Store
+?? sectors/.DS_Store
+?? tests/.DS_Store
+.env.example
+.gitignore
+CLAUDE.md
+PRD.md
+README.md
+docs/api_notes.md
+docs/cost_estimate.md
+docs/images/caller_turn_paths.png
+docs/images/parts_and_connections.png
+docs/workflow_format.md
+prompts/delegation.md
+prompts/rules.md
+pyproject.toml
+receptionist/__init__.py
+receptionist/backend/__init__.py
+receptionist/backend/bedrock_client.py
+receptionist/backend/openai_client.py
+receptionist/clock.py
+receptionist/events.py
+receptionist/listeners/__init__
+[... 3022 more characters left out]
+
+## TOOL RESULT
+
+total 808
+drwxr-xr-x@   23 LakshSarda  staff     736 Dec 15 09:57 .
+drwx------@ 6467 LakshSarda  staff  206944 Dec 15 08:57 ..
+-rw-r--r--@    1 LakshSarda  staff   10244 Dec 15 10:35 .DS_Store
+-rw-------@    1 LakshSarda  staff    1416 Dec 15 09:11 .env
+-rw-r--r--@    1 LakshSarda  staff    1513 Dec 15 09:08 .env.example
+-rw-r--r--@    1 LakshSarda  staff     202 Dec 14 15:00 .gitignore
+drwxr-xr-x@    6 LakshSarda  staff     192 Dec 13 21:06 .pytest_cache
+drwxr-xr-x@    8 LakshSarda  staff     256 Dec 13 21:06 .venv
+-rw-r--r--@    1 LakshSarda  staff    7583 Dec 13 21:31 CLAUDE.md
+-rw-r--r--@    1 LakshSarda  staff   10981 Dec 15 09:45 PRD.md
+-rw-r--r--@    1 LakshSarda  staff    3937 Dec 15 09:59 README.md
+drwxr-xr-x@    7 LakshSarda  staff     224 Dec 15 09:45 docs
+drwxr-xr-x@    4 LakshSarda  staff     128 Dec 15 09:08 prompts
+-rw-r--r--@    1 LakshSarda  staff     919 Dec 13 21:13 pyproject.toml
+drwxr-xr-x@   19 LakshSarda  staff     608 Dec 15 09:08 receptionist
+drwxr-xr-x@    9 LakshSarda  staff     288 Dec 15 09:08 replay
+drwxr-xr-x@   15 LakshSarda  staff     480 Dec 15 10:31 saved_calls
+drwxr-xr-x@   11 LakshSarda  staff     352 Dec 15 09:20 scripted_calls
+drwxr-xr-x@    8
+[... 1412 more characters left out]
+
+## TOOL CALL: Bash
+
+{
+ "command": "cat receptionist/pending_writes.py receptionist/listeners/delegation.py receptionist/clock.py",
+ "description": "Read the pending write, delegation and clock code"
+}
+
+## TOOL CALL: Bash
+
+{
+ "command": "cat README.md pyproject.toml prompts/*.md receptionist/workflows.py receptionist/session.py; git diff README.md; wc -l receptionist/*.py receptionist/*/*.py tests/*.py scripted_calls/*.py",
+ "description": "Read the README, prompts, workflow and session code"
+}
+
+## TOOL CALL: Bash
+
+{
+ "command": "f=saved_calls/2026-12-15_10-31-47*.jsonl; wc $f; head -c 1500 $f; echo; .venv/bin/python - <<'E'\nimport json,glob,collections\nf=glob.glob('saved_calls/2026-12-15_10-31-47*.jsonl')[0]\nc=collections.Counter()\nfor l in open(f):\n    d=json.loads(l); c[(tuple(d.keys()),str(d.get('type') or d.get('kind') or (d.get('event') or {}).get('type') if isinstance(d.get('event') or {},dict) else d.get('event')))]+=1\nfor k,v in c.items(): print(v,k)\nE",
+ "description": "Summarize the structure of the call log"
+}
+
+## TOOL RESULT
+
+<persisted-output>
+Output too large (50.2KB). Full output saved to: [path outside the project]
+
+Preview (first 2KB):
+"""The stored write of a call and the check of the caller's confirmation before a write.
+
+PRD, Confirmation before a write:
+1. The server never runs a write tool at the first request. The server stores the requested write.
+2. The receptionist reads the details of the stored write to the caller.
+3. The server runs the stored write only when a later delegation requests the same write with the
+   same details. The later delegation must follow caller speech that came after the reading of the details.
+4. The server discards the stored write when the details change or the caller changes the request.
+
+The OpenAI Prompting guide (https://developers.openai.com/api/docs/guides/live-prompting) says:
+"Your application checks permissions and required confirmations before executing an action."
+docs/api_notes.md, item 7 of the contradictions, quotes the guide.
+
+The same write with the same details
+------------------------------------
+A request is the same write when the tool name is equal and the arguments are equal after
+canonical_arguments(). canonical_arguments() ignores the ord
+[... 866 more characters left out]
+
+## TOOL RESULT
+
+<persisted-output>
+Output too large (34.1KB). Full output saved to: [path outside the project]
+
+Preview (first 2KB):
+# AI receptionist
+
+A speech-to-speech receptionist for a medical practice, built on GPT-Live.
+
+## Run
+
+```
+uv sync
+cp .env.example .env    # set OPENAI_API_KEY in .env
+uv run python -m receptionist.server
+```
+
+Open http://127.0.0.1:8000 in a browser and press "Start call". Run the tests with `uv run pytest`. The tests need the `.env` file and no API key.
+
+## Approach
+
+![The parts of the receptionist and the connections between the parts](docs/images/parts_and_connections.png)
+
+- GPT-Live listens and speaks. The browser page sends the voice directly to GPT-Live.
+- The Python server receives the events of the call as text over a second connection.
+- GPT-Live cannot read or change office data. For a request that needs office data, the server asks a backend text model which tool to run. The server runs the tool and sends the result to GPT-Live.
+
+![The three paths of one caller sentence](docs/images/caller_turn_paths.png)
+
+Every caller sentence takes one of three paths. The server runs a change only after GPT-Live has read the details and the caller has agreed.
+
+I wrote t
+[... 765 more characters left out]
+
+## TOOL RESULT
+
+wc: saved_calls/2026-12-15_10-31-47*.jsonl: open: No such file or directory
+head: saved_calls/2026-12-15_10-31-47*.jsonl: No such file or directory
+
+1 (('server_time_ms', 'record', 'session_id', 'created_at_ms', 'sector'), 'None')
+1733 (('server_time_ms', 'record', 'measurement'), 'None')
+1 (('server_time_ms', 'record', 'event'), 'session.started')
+1 (('server_time_ms', 'record', 'sent', 'parts', 'characters', 'tool_duration_ms'), 'None')
+929 (('server_time_ms', 'record', 'event'), 'session.input_audio.append')
+924 (('server_time_ms', 'record', 'event'), 'session.output_audio.delta')
+2 (('server_time_ms', 'record', 'event'), 'session.thinking.appended')
+271 (('server_time_ms', 'record', 'event'), 'session.output_transcript.delta')
+5 (('server_time_ms', 'record', 'turn', 'reply_delay_ms', 'note'), 'None')
+15 (('server_time_ms', 'record', 'turn', 'reply_delay_ms', 'tool_delay_ms', 'answer_ms'), 'None')
+57 (('server_time_ms', 'record', 'event'), 'session.input_transcript.delta')
+12 (('server_time_ms', 'record', 'event'), 'session.usage.updated')
+1 (('server_time_ms', 'record', 'event'), 'session.instructions.appended')
+6 (('server_time_ms', 'record', 'event'), 'session.delegation.crea
+[... 1315 more characters left out]
+
+## TOOL CALL: Bash
+
+{
+ "command": ".venv/bin/python - <<'E'\nimport json,glob\nf=glob.glob('saved_calls/2026-12-15_10-31-47*.jsonl')[0]\ncur=None;buf=''\ndef flush():\n    global buf\n    if buf: print(cur,':',buf)\n    buf=''\nfor l in open(f):\n    d=json.loads(l)\n    e=d.get('event')\n    if e and 'transcript.delta' in e['type']:\n        w='CALLER' if 'input' in e['type'] else 'AI'\n        if w!=cur: flush(); cur=w\n        buf+=e.get('delta','')\n    elif e and ('audio' in e['type'] or 'usage' in e['type']): pass\n    elif d['record'] in('measurement',) : pass\n    elif 'reply_delay_ms' in d or 'entries' in d or 'answer_ms' in d: pass\n    else:\n        flush(); s=json.dumps({k:v for k,v in d.items() if k not in('requests_sent','provider','model','provider_latency_ms')}); print('   ##',s[:900])\nflush()\nE",
+ "description": "Print the conversation and tool records of the call"
+}
+
+## TOOL CALL: Bash
+
+{
+ "command": "wc -l receptionist/*.py receptionist/*/*.py tests/*.py scripted_calls/*.py; sed -n 1,260p receptionist/pending_writes.py",
+ "description": "Count lines and read the first part of the pending write code"
+}
+
+## TOOL CALL: Bash
+
+{
+ "command": "sed -n 260,600p receptionist/pending_writes.py",
+ "description": "Read the rest of the pending write code"
+}
+
+## TOOL CALL: Bash
+
+{
+ "command": "sed -n 1,330p receptionist/listeners/delegation.py",
+ "description": "Read the first part of the delegation code"
+}
+
+## TOOL CALL: Bash
+
+{
+ "command": "sed -n 330,800p receptionist/listeners/delegation.py",
+ "description": "Read the rest of the delegation code"
+}
+
+## TOOL CALL: Bash
+
+{
+ "command": "cat receptionist/clock.py receptionist/workflows.py prompts/delegation.md prompts/rules.md",
+ "description": "Read the clock, workflow code and prompts"
+}
+
+## TOOL RESULT
+
+<persisted-output>
+Output too large (357KB). Full output saved to: [path outside the project]
+
+Preview (first 2KB):
+   ## {"server_time_ms": 1797352307566.2878, "record": "call_start", "session_id": "live_u0_EvPjHp3oNSKHfMDUQeU1tg6jffIoMBCE", "created_at_ms": 1797352307565.289, "sector": "dental"}
+   ## {"server_time_ms": 1797352307617.795, "record": "audio_measurement", "measurement": {"type": "audio.speech", "time_ms": 1797352306395.0, "source": "caller", "edge": "start"}}
+   ## {"server_time_ms": 1797352307676.122, "record": "audio_measurement", "measurement": {"type": "audio.level", "time_ms": 1797352307675.8, "mic_level": 0.0, "reply_level": 0.0}}
+   ## {"server_time_ms": 1797352307795.037, "record": "audio_measurement", "measurement": {"type": "audio.level", "time_ms": 1797352307794.7002, "mic_level": 0.05517742663710881, "reply_level": 0.0}}
+   ## {"server_time_ms": 1797352307920.1409, "record": "session_event", "event": {"event_id": "event_EvPjHuntT5w4W1RWl231D", "session": {"id": "live_u0_EvPjHp3oNSKHfMDUQeU1tg6jffIoMBCE", "expires_at": 1797359507, "model": "gpt-live-1.1", "status": "active", "audio": {"output": {"voice": "marin"}}, "delegation": {"type": "client"}, "input
+[... 932 more characters left out]
+
+## TOOL RESULT
+
+(Bash completed with no output)
+
+## TOOL RESULT
+
+"""Delegation runner: runs the backend model for each delegation from GPT-Live and sends the result to GPT-Live.
+
+PRD, Components 2: "A delegation event contains only an ID. For each delegation event, the server
+builds the backend request from the stored transcript. The server runs the backend model with the
+tools and sends the result to GPT-Live."
+
+Sources (docs/api_notes.md, question 3, quotes each source)
+-----------------------------------------------------------
+- Delegation guide, "Receive a client delegation"
+  (https://developers.openai.com/api/docs/guides/live-delegation?delegation-mode=client#receive-a-client-delegation):
+  the event session.delegation.created has "delegation": {"id", "type", "target"}.
+  "Save `event.delegation.id` and include it unchanged in updates about this task."
+- Delegation guide, "Keep the conversation context in your application": the event "does **not**
+  contain the user's utterance or task text. Use the transcript events and application state to work
+  out what the user wants." The runner reads the transcript from read_transcript() in transcript.py.
+- Delegation guide, "Send the right kind of update"
+  (https://developers.openai.com/api/docs/
+[... 15327 more characters left out]
+
+## TOOL RESULT
+
+1 receptionist/__init__.py
+      75 receptionist/clock.py
+     122 receptionist/events.py
+     238 receptionist/pending_writes.py
+     129 receptionist/reloader.py
+     291 receptionist/sector.py
+     234 receptionist/server.py
+      69 receptionist/session.py
+     114 receptionist/settings.py
+     108 receptionist/sideband.py
+     103 receptionist/tool_text.py
+     250 receptionist/workflows.py
+     291 receptionist/backend/__init__.py
+     182 receptionist/backend/bedrock_client.py
+     184 receptionist/backend/openai_client.py
+      37 receptionist/listeners/__init__.py
+     122 receptionist/listeners/call_log.py
+     306 receptionist/listeners/delays.py
+     725 receptionist/listeners/delegation.py
+      98 receptionist/listeners/interruption.py
+      79 receptionist/listeners/office_facts.py
+      88 receptionist/listeners/transcript.py
+      29 receptionist/tools/__init__.py
+     252 receptionist/tools/loader.py
+      58 receptionist/tools/names.py
+     671 receptionist/tools/office_store.py
+     145 receptionist/tools/slots.py
+      32 tests/conftest.py
+     899 tests/test_backend.py
+      42 tests/test_booking_workflows.py
+     246 tests/test_call_log.py
+      57 tests/test
+[... 11944 more characters left out]
+
+## TOOL RESULT
+
+def _follow_up_tools(selected: SelectedWorkflow, result: BackendResult, all_tools: ToolSet) -> ToolSet:
+    """Return the tools of the workflow, the selection tool and each other tool that the result called.
+
+    The Bedrock Converse API needs a tool description for each toolUse block in the messages, so the
+    follow-up request keeps the description of a called tool from another workflow. The runner does not run such a tool.
+    """
+    names = [*selected.tools.names(), SELECTION_TOOL_NAME]
+    names += [tool_call.name for tool_call in result.tool_calls if tool_call.name in all_tools and tool_call.name not in names]
+    return all_tools.subset(dict.fromkeys(names))
+
+
+def earlier_results_text(history: Sequence[dict], limit: int | None = None) -> str:
+    """Return the earlier tool results as one JSON line each, newest last, at most limit characters."""
+    if limit is None:
+        limit = MAX_EARLIER_RESULTS_CHARACTERS
+    lines: list[str] = []
+    used = 0
+    for entry in reversed(history):
+        line = json.dumps(entry, ensure_ascii=False, default=str)
+        if used + len(line) + 1 > limit:
+            break
+        lines.append(line)
+        used += len(line) + 1
+    retu
+[... 19138 more characters left out]
+
+## TOOL RESULT
+
+"""The current time and the date sentence for the backend model.
+
+Every module that needs the current time calls clock.now(). Tests replace clock.now with a
+function that returns a fixed time, so the tests give the same result on every day.
+A module must call clock.now() through the module, as in "clock.now()". A copy of the
+function made with "from receptionist.clock import now" does not change when a test replaces clock.now.
+
+The time is the local time of the computer that runs the server. The time has no time zone.
+"""
+
+from __future__ import annotations
+
+from datetime import date, datetime, timedelta
+
+# English names, so the result does not depend on the language setting of the computer.
+WEEKDAY_NAMES = ("Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday")
+MONTH_NAMES = (
+    "January", "February", "March", "April", "May", "June",
+    "July", "August", "September", "October", "November", "December",
+)
+
+
+def now() -> datetime:
+    """Return the local time of the computer, without a time zone."""
+    return datetime.now()
+
+
+def weekday_name(moment: datetime) -> str:
+    """Return the English name of the weekday of the moment, for example "Monday"."""
+    
+[... 22090 more characters left out]
+
+## TOOL CALL: Bash
+
+{
+ "command": ".venv/bin/python - <<'E'\nimport json,glob\nf=glob.glob('saved_calls/2026-12-15_10-31-47*.jsonl')[0]\ncur=None;buf=''\ndef flush():\n    global buf\n    if buf: print(cur,':',buf)\n    buf=''\nfor l in open(f):\n    d=json.loads(l)\n    e=d.get('event')\n    if e and 'transcript.delta' in e['type']:\n        w='CALLER' if 'input' in e['type'] else 'AI'\n        if w!=cur: flush(); cur=w\n        buf+=e.get('delta','')\n    elif d['record'].startswith('delegation') or (e and ('commentary' in e['type'] or 'delegation' in e['type'])):\n        flush(); s=json.dumps({k:v for k,v in d.items() if k not in('requests_sent','provider','model','provider_latency_ms','server_time_ms','input_tokens','output_tokens','reasoning_tokens','duration_ms','answer_from')},ensure_ascii=False); print('   ##',s[:1200])\nflush()\nE",
+ "description": "Print only the speech and the delegation records of the call"
+}
+
+## TOOL CALL: Bash
+
+{
+ "command": "for f in sectors/*/workflows/{book*,resch*}.toml; do echo \"=== $f\"; cat $f; done; for f in sectors/*/prompts/*.md; do echo \"=== $f\"; cat $f; done; grep -n \"reason\" -r sectors/*/tools.py sectors/*/adapter.py receptionist/tools/*.py | head -70",
+ "description": "Read the booking workflows, sector prompts and uses of the visit reason"
+}
+
+## TOOL CALL: Bash
+
+{
+ "command": "cat tests/test_pending_writes.py tests/test_clock.py tests/conftest.py tests/test_booking_workflows.py scripted_calls/text_booking.py scripted_calls/text_call.py; ls -la scripted_calls transcripts; cat transcripts/README.md",
+ "description": "Read the pending write and clock tests and the text test"
+}
+
+## TOOL CALL: Bash
+
+{
+ "command": "sed -n 1,330p tests/test_delegation.py; grep -n \"def test\" tests/test_delegation.py",
+ "description": "Read the helpers and names of the delegation tests"
+}
+
+## TOOL RESULT
+
+AI :  Hi, I'm the dental office's AI assistant. How can I help today?
+CALLER :  Um, what can you do
+AI :  I can help with scheduling, changing, or cancelling appointments, as well as office questions.
+CALLER :  Um, continue
+AI :  Sure. I can also share our hours, address, phone number, prices, and accepted insurance plans. What do you need?
+CALLER :  Book an appointment for Tuesday seven thirty a.m under the name Maria Gonzales
+   ## {"record": "session_event", "event": {"delegation": {"id": "item_EvPjrUVSH0NnhULPQvo81", "target": "client", "type": "delegation"}, "event_id": "event_EvPjriP5fLnVHVUwP09ch", "offset_ms": 35600, "type": "session.delegation.created"}}
+   ## {"record": "delegation_start", "delegation_id": "item_EvPjrUVSH0NnhULPQvo81", "workflow": null}
+AI :  Let me check.
+   ## {"record": "delegation_backend", "delegation_id": "item_EvPjrUVSH0NnhULPQvo81", "step": "first", "tool_calls": ["choose_workflow"], "tool_arguments": [{"workflow": "book_appointment"}]}
+   ## {"record": "delegation_workflow", "delegation_id": "item_EvPjrUVSH0NnhULPQvo81", "workflow": "book_appointment", "previous": null}
+   ## {"record": "delegation_backend", "delegation_id": "item_EvPjrUVSH0NnhUL
+[... 10650 more characters left out]
+
+## TOOL RESULT
+
+=== sectors/dental/workflows/book_appointment.toml
+name = "book_appointment"
+
+prompt = '''
+Book a new appointment for the caller.
+
+The receptionist speaks your reply text to the caller.
+Write one or two short sentences. Ask one question in each reply.
+Write each day and time in words, as a person says a day and a time.
+Never say a patient ID or a slot ID to the caller.
+
+Steps:
+1. Before find_patient, spell the full name back letter by letter and wait for a yes.
+2. Call list_open_slots with the date of the preferred day, or without a date for the earliest time.
+3. Call find_patient and list_open_slots in the same response.
+4. When more than one patient matches, ask for the date of birth.
+5. For a close match, use the record. Say the record's name and offer the times in one reply.
+6. When no patient matches, ask for the spelling. When still no patient matches, use the new patient steps.
+7. Offer at most two open times from list_open_slots: the first times for the earliest time.
+8. Take the visit reason from the transcript. Ask for a reason only when the caller gave none.
+9. When the caller picks a time, call book_appointment. The server stores the booking. Repeat the name, day, time 
+[... 21549 more characters left out]
+
+## TOOL RESULT
+
+<persisted-output>
+Output too large (30.5KB). Full output saved to: [path outside the project]
+
+Preview (first 2KB):
+"""Tests for receptionist/pending_writes.py.
+
+Each test builds a transcript list in the format of read_transcript() in
+receptionist/listeners/transcript.py. No test sends a request over the network.
+"""
+
+from receptionist.pending_writes import (
+    CONFIRMATION_REQUIRED,
+    CONFIRMATION_STILL_REQUIRED,
+    RUN,
+    STORE,
+    WAIT,
+    PendingWrites,
+    canonical_arguments,
+    caller_spoke_after_reading,
+    confirmation_request,
+    mark_transcript,
+    same_details,
+    waiting_result,
+)
+
+BOOKING = {"patient_id": "patient-1", "slot_id": "slot-1", "reason": "Cleaning"}
+
+
+def entry(speaker, text):
+    return {"speaker": speaker, "text": text, "start_ms": None, "end_ms": None}
+
+
+def request_transcript():
+    return [
+        entry("receptionist", "Hello, how can I help?"),
+        entry("caller", "Book Maria Gonzalez on Monday at nine for a cleaning."),
+    ]
+
+
+def with_reading(transcript):
+    return [*transcript, entry("receptionist", "Maria, Monday at nine for a cleaning. Shall I book the visit?")]
+
+
+def with_yes(transcript):
+    return [*transcript, entry("cal
+[... 903 more characters left out]
+
+## TOOL RESULT
+
+"""Tests for receptionist/listeners/delegation.py.
+
+FakeBackend replaces the backend model client. FakeBackend returns scripted responses and
+records each request. FakeConnection replaces the sideband connection and records each
+message to GPT-Live. The block_network fixture refuses every network connection to a
+computer other than this one, so no test can send a request to OpenAI or to Amazon Bedrock.
+
+The dental sector tools run for real. The fresh_dental_data fixture reloads the
+dental sample data before each test and after each test.
+"""
+
+import asyncio
+import dataclasses
+import importlib
+import itertools
+import json
+import socket
+import threading
+import time
+from datetime import datetime
+from pathlib import Path
+from types import SimpleNamespace
+
+import pytest
+
+from sectors.dental import tools as dental_tools
+from receptionist import clock
+from receptionist import sector as sector_module
+from receptionist import workflows as workflows_module
+from receptionist.backend import BackendResult, ToolCall
+from receptionist.events import call_listeners, speech_edge
+from receptionist.listeners import load_listeners
+from receptionist.pending_writes import CONFIRMATION_REQUIRED, CONFIRMAT
+[... 14568 more characters left out]
+
+## TOOL CALL: Bash
+
+{
+ "command": "sed -n 50,240p tests/test_pending_writes.py; cat tests/test_clock.py tests/conftest.py tests/test_booking_workflows.py",
+ "description": "Read the rest of the pending write tests and the clock tests"
+}
+
+## TOOL CALL: Bash
+
+{
+ "command": "cat scripted_calls/text_booking.py scripted_calls/text_call.py; ls -la scripted_calls transcripts; cat transcripts/README.md; sed -n 1,60p scripted_calls/text_primary_care.py",
+ "description": "Read the text test scripts and the transcripts list"
+}
+
+## TOOL CALL: Bash
+
+{
+ "command": "sed -n 326,540p tests/test_delegation.py; sed -n 990,1170p tests/test_delegation.py",
+ "description": "Read the confirmation and workflow tests for delegations"
+}
+
+## TOOL CALL: Bash
+
+{
+ "command": "sed -n 140,260p receptionist/tools/office_store.py; sed -n 335,400p receptionist/tools/office_store.py; sed -n 430,600p receptionist/tools/office_store.py; cat sectors/dental/data/appointments.json | head -40",
+ "description": "Read the patient lookup and booking tools"
+}
+
+## TOOL CALL: Bash
+
+{
+ "command": "cat receptionist/listeners/office_facts.py | tail -50; cat README.md | sed -n 28,80p; git diff README.md; grep -n -i \"confirm\\|yes\\|next week\\|weekday\" PRD.md docs/*.md; .venv/bin/python -m pytest -q 2>&1 | tail -5; grep -rnE \"reason\" tests/*.py | head -40; grep -rn \"date_line\\|UNCLEAR\" --include=*.py . | grep -v .venv",
+ "description": "Read related docs and run the current test suite"
+}
+
+## TOOL RESULT
+
+assert not same_details(BOOKING, {"patient_id": "patient-1", "slot_id": "slot-1"})
+
+
+def test_same_details_ignores_key_order_spaces_letter_case_and_missing_optional_values():
+    reordered = {"reason": "  cleaning ", "slot_id": "slot-1", "patient_id": "patient-1"}
+    assert same_details(BOOKING, reordered)
+    assert same_details({"patient_id": "patient-1", "reason": None}, {"patient_id": "patient-1"})
+    assert canonical_arguments({"a": "X  Y", "b": [1, " Z "]}) == canonical_arguments({"b": [1, "z"], "a": "x y"})
+
+
+# ---------------------------------------------------------------- new caller speech
+
+
+def test_caller_speech_after_the_reading_counts():
+    transcript = request_transcript()
+    mark = mark_transcript(transcript)
+    assert not caller_spoke_after_reading(transcript, mark)
+    assert not caller_spoke_after_reading(with_reading(transcript), mark)
+    assert caller_spoke_after_reading(with_yes(with_reading(transcript)), mark)
+
+
+def test_more_words_in_the_caller_entry_of_the_request_do_not_count():
+    """The transcript listener adds a caller delta to the last caller entry. The request entry can grow."""
+    transcript = request_transcript()
+    mark = mark_transcript(t
+[... 13276 more characters left out]
+
+## TOOL RESULT
+
+async def test_a_write_tool_does_not_run_at_the_first_request(backend):
+    call = make_call()
+    await start(call)
+    await first_booking_request(call, backend)
+
+    assert slot_is_open(FIRST_SLOT)
+    stored = backend.results_of("book_appointment")
+    assert len(stored) == 1 and stored[0]["error_code"] == CONFIRMATION_REQUIRED
+    assert delegation.pending_write(call).tool_name == "book_appointment"
+    assert delegation.pending_write(call).arguments == BOOKING
+    # The receptionist gets the reading of the details as the delegation result.
+    assert [message["content"] for message in call.sideband.results_for("item_1")] == [READING]
+
+
+NEW_PATIENT = {"first_name": "Ana", "last_name": "Testcaller", "date_of_birth": "1990-05-17", "phone": "555-0199"}
+NEW_PATIENT_READING = "Ana Testcaller, born May seventeenth, nineteen ninety, phone 555-0199. Is that right?"
+
+
+async def test_create_patient_does_not_run_at_the_first_request_and_runs_after_a_yes(backend):
+    call = make_call()
+    await start(call)
+    backend.add(
+        select("book_appointment"),
+        calls(("create_patient", NEW_PATIENT)),
+        say(NEW_PATIENT_READING),
+    )
+    await feed(call, receptionist("Hello, 
+[... 17599 more characters left out]
+
+## TOOL RESULT
+
+# Helpers. Each helper expects the caller to hold self.lock.
+
+    @staticmethod
+    def _patient_name(patient: dict[str, Any]) -> str:
+        return f"{patient['first_name']} {patient['last_name']}"
+
+    @staticmethod
+    def _find_by_id(records: list[dict[str, Any]], field: str, value: Any) -> dict[str, Any] | None:
+        for record in records:
+            if record[field] == value:
+                return record
+        return None
+
+    @staticmethod
+    def _slot_times(slot: dict[str, Any]) -> dict[str, Any]:
+        return {"slot_id": slot["slot_id"], "start": slot["start"], "end": slot["end"], "provider": slot["provider"]}
+
+    @staticmethod
+    def _taken_slot_ids(state: dict[str, Any]) -> set[str]:
+        return {appointment["slot_id"] for appointment in state["appointments"]}
+
+    def _appointment_result(self, state: dict[str, Any], appointment: dict[str, Any]) -> dict[str, Any]:
+        patient = self._find_by_id(state["patients"], "patient_id", appointment["patient_id"])
+        slot = self._find_by_id(state["slots"], "slot_id", appointment["slot_id"])
+        result = {
+            "appointment_id": appointment["appointment_id"],
+            "patient_id": appointment[
+[... 16522 more characters left out]
+
+## TOOL RESULT
+
+"""Text test of the booking: the delegation runner with the real backend model. No GPT-Live, no audio.
+
+Run from the project folder:
+
+  uv run python scripted_calls/text_booking.py
+
+Each run sends real requests to the backend model in .env, so each run costs a little money.
+Run as a script, the test uses the dental sector, whatever the value of SECTOR in .env, because
+the steps name a dental patient. The dental tools keep each booking in memory only, so the data files do not change.
+
+The script plays the transcript of script 01 (scripted_calls/scripts/01_book_appointment.txt)
+turn by turn:
+- A "receptionist" step is a line that GPT-Live says without the backend: the greeting, the
+  question for the name, the spelling and the question for the day. prompts/delegation.md tells
+  GPT-Live to ask these questions itself. The lines are the lines of GPT-Live in a real call.
+- A "caller" step is a caller line. "Gonzales" is the spelling that the speech transcript of
+  a real call wrote for "Gonzalez".
+- A "delegate" step sends one session.delegation.created event to the delegation runner,
+  waits for the result, and adds the result text to the transcript as the receptionist line.
+  In a rea
+[... 16617 more characters left out]
+
+## TOOL RESULT
+
+# The tool set of the adapter. The first call of the listener loads the tool set. Tests set a fake tool set here.
+tools: ToolSet | None = None
+
+
+def _tools() -> ToolSet:
+    global tools
+    if tools is None:
+        tools = load_tools()
+    return tools
+
+
+async def on_session_event(call, event: dict) -> None:
+    if event.get("type") == "session.started":
+        await send_office_facts(call)
+
+
+async def send_office_facts(call) -> bool:
+    """Call the office facts tool and send the result to GPT-Live. Return True when every part was sent."""
+    tool_set = _tools()
+    if OFFICE_FACTS_TOOL not in tool_set or tool_set.get(OFFICE_FACTS_TOOL).is_write:
+        log.info("Call %s: the tool adapter has no read tool %s. No office facts sent.", call.session_id, OFFICE_FACTS_TOOL)
+        write_record(call, "office_facts", sent=False, reason=f"no read tool {OFFICE_FACTS_TOOL}")
+        return False
+    start = time.perf_counter()
+    try:
+        output = await tool_set.call(OFFICE_FACTS_TOOL, {})
+    except Exception as error:
+        log.error("Call %s: %s failed: %s", call.session_id, OFFICE_FACTS_TOOL, type(error).__name__)
+        write_record(call, "office_facts", sent=False, reason
+[... 15495 more characters left out]
+
+## CLAUDE
+
+The log confirms all four defects. The old reason came from the appointment list in the `find_patient` result. I will check the replay code and the remaining documents before I write the tests.
+
+## TOOL CALL: Bash
+
+{
+ "command": "cat replay/runner.py replay/saved_call.py | head -420; cat .gitignore; sed -n 70,110p PRD.md",
+ "description": "Read the replay code and the confirmation section of the PRD"
+}
+
+## TOOL CALL: Bash
+
+{
+ "command": "cat tests/test_replay.py | sed -n 1,60p; .venv/bin/python - <<'E'\nimport tomllib,glob\nfor f in sorted(glob.glob('sectors/*/workflows/*.toml')):\n    print(len(tomllib.load(open(f,'rb'))['prompt'].strip()),f)\nE\ncat receptionist/tool_text.py | sed -n 1,103p; sed -n 50,130p sectors/physical_therapy/adapter.py; grep -rn \"8\\. Take\\|visit reason\\|office_tools(\" sectors receptionist tests docs --include='*.py' --include='*.toml' --include='*.md'; grep -rn \"date_line\\|UNCLEAR\" receptionist tests | grep -v pyc",
+ "description": "Read replay tests, prompt lengths, text helpers and the therapy adapter"
+}
+
+## TOOL RESULT
+
+"""The replay of one saved call and the comparison with the saved results.
+
+replay_call(path) does these steps:
+1. Read the saved call log (replay/saved_call.py).
+2. Set the clock of the server code to the start time of the saved call, so date-based tool
+   results match the saved call. Reload the sample data of the tool adapter when the module of a
+   tool function defines reset().
+3. Replace the backend model client, the sideband connection and the network (replay/fakes.py).
+4. Load the real listener modules with load_listeners() and create a Call object.
+5. Send each saved session event and each saved audio measurement to the listeners, in the saved
+   order. The waits between two inputs are the saved waits divided by `speed`, and at most
+   `max_gap_seconds`. The replay changes the page time of each audio measurement by the same rule,
+   so the measurement times agree with the clock of the replay.
+   The replay backend model returns a saved response only after the replay has sent every input
+   that the saved call got before the response. Before the replay sends the next input, the replay
+   waits until each delegation with a returned response has reached the next backend reque
+[... 21453 more characters left out]
+
+## TOOL RESULT
+
+"""Replay tests: replay each saved call with the server code and compare the tool calls and the tool delays.
+
+The tests read the saved calls in the folder of the environment variable REPLAY_FOLDER, or in
+saved_calls/ when the variable is not set. The environment variable REPLAY_SPEED divides each saved
+wait between two inputs (default 40). replay/runner.py describes the steps of one replay.
+
+The tests open no network connection. replay/fakes.py replaces the backend model client and the
+sideband connection, and refuses every connection to another computer.
+"""
+
+import asyncio
+import json
+import os
+import socket
+from pathlib import Path
+
+import pytest
+
+from receptionist.settings import PROJECT_FOLDER
+from replay import fakes, read_saved_call, replay_call
+from replay.saved_call import RecordedDelegation, RecordedResponse
+
+REPLAY_FOLDER = Path(os.environ.get("REPLAY_FOLDER") or PROJECT_FOLDER / "saved_calls")
+REPLAY_SPEED = float(os.environ.get("REPLAY_SPEED") or 40)
+SAVED_CALLS = sorted(REPLAY_FOLDER.glob("*.jsonl")) if REPLAY_FOLDER.is_dir() else []
+
+
+# ---------------------------------------------------------------- the saved calls
+
+
+@pytest.mark.skipif(not SAVED_CALLS, reason=f"{RE
+[... 11488 more characters left out]
+
+## CLAUDE
+
+I will write the tests first. The tests use the caller's exact words from the log.
+
+## TOOL CALL: Bash
+
+{
+ "command": "cat > tests/test_agreement.py <<'E'\n\"\"\"Tests for receptionist/agreement.py: the check that a caller's reply is a clear agreement and not a question.\"\"\"\n\nimport pytest\n\nfrom receptionist.agreement import is_clear_agreement, is_courtesy, is_question\n\n\n@pytest.mark.parametrize(\"reply\", [\n    \"Yes.\", \" yes\", \"Yeah\", \"Yep, go ahead\", \"Yes, please book it.\", \"Um, yes please\", \"Yes please do it\",\n    \"That's right.\", \"That’s right\", \"Correct\", \"Sure\", \"Please go ahead\", \"Absolutely\", \"Of course\", \"I confirm\",\n    \"Yes, cancel it\", \"Yes, that's what I want\",\n    \"Sí\", \"Sí, por favor\", \"si\", \"Si por favor\", \"Si, gracias\", \"Claro que sí\", \"Correcto\", \"Por supuesto\",\n    \"De acuerdo\", \"Adelante\", \"Así es\", \"Confirmo\", \"Exacto\",\n])\ndef test_a_clear_agreement(reply):\n    assert is_clear_agreement(reply)\n\n\n@pytest.mark.parametrize(\"reply\", [\n    # The caller's words in the call of 2026-12-15 10:31. The transcript has no question mark.\n    \"When did I say it's a cleaning and an exam\",\n    \"When did I say yes to a cleaning\",\n    \"Yes?\", \"Yes, but when is it\", \"Yes, is there parking\", \"Yes please can you tell me the price\", \"Is that correct\",\n    \"Are you sure\", \"Did I say yes\", \"Sure, what time was it\",\n    \"¿Sí?\", \"Sí, ¿a qué hora es?\", \"Sí, cuándo es\", \"Claro, puede decirme el precio\",\n])\ndef test_a_question_is_not_an_agreement(reply):\n    assert is_q
+[... 10845 more characters left out]
+
+## TOOL RESULT
+
+E         + book_appointment
+
+tests/test_delegation.py:1244: AssertionError
+------------------------------ Captured log call -------------------------------
+ERROR    receptionist.listeners.delegation:delegation.py:684 Call live_test_1: delegation item_2 failed: IndexError
+=========================== short test summary info ============================
+FAILED tests/test_clock.py::test_date_line_asks_today_or_next_week_for_the_weekday_of_today
+FAILED tests/test_clock.py::test_the_weekday_of_today_crosses_the_end_of_the_year
+FAILED tests/test_booking_workflows.py::test_the_booking_prompt_asks_the_caller_for_the_reason[dental]
+FAILED tests/test_booking_workflows.py::test_the_booking_prompt_asks_the_caller_for_the_reason[primary_care]
+FAILED tests/test_delegation.py::test_a_changed_request_discards_the_stored_write_and_cancels_running_backend_work
+FAILED tests/test_delegation.py::test_a_question_after_the_reading_does_not_run_the_write
+FAILED tests/test_delegation.py::test_the_booking_workflow_gets_no_reason_of_an_old_appointment
+FAILED tests/test_delegation.py::test_one_delegation_changes_the_workflow_at_most_once
+8 failed, 55 passed in 1.38s
+tests/test_pending_writes.py:9: in <module>
+[... 465 more characters left out]
+
+## CLAUDE
+
+The new tests fail for the expected reasons. Now I will write the code.
+
+## TOOL CALL: Bash
+
+{
+ "command": "cat > receptionist/agreement.py <<'E'\n\"\"\"The check that a caller's reply is a clear agreement, in English or in Spanish.\n\nreceptionist/pending_writes.py runs a stored write only when is_clear_agreement() returns True for the\ncaller's reply. A reply is a clear agreement when the three conditions are true:\n1. The reply contains an agreement word, such as \"yes\", \"correct\" or \"sí\".\n2. The reply is not a question.\n3. The reply contains no word that refuses or limits the agreement, such as \"no\", \"not\", \"but\" or \"wait\".\n\nThe transcript of a caller often has no question mark. Example from the call of 2026-12-15 10:31:\n\"When did I say it's a cleaning and an exam\". is_question() therefore also checks the word order.\n\nA reply that fails the check costs one more question to the caller. A wrong agreement writes a wrong\nappointment. The word lists therefore leave out unclear words, such as \"okay\", \"great\" and \"perfect\".\n\"\"\"\n\nfrom __future__ import annotations\n\nimport re\nimport unicodedata\n\n_AGREEMENT = re.compile(\n    r\"\\b(?:yes|yeah|yep|yup|yea|correct|absolutely|definitely|certainly|exactly|agreed|confirmed\"\n    r\"|i agree|i confirm|of course|go ahead|please do|book it|that works|that's right|that is right\"\n    r\"|claro|correcto|por supuesto|de acuerdo|confirmo|confirmado|adelante|asi es|exacto|exactamente)\\b\"\n    r\"|(?<!make )(?<!making )\\bsure\\b\"\n)\n# \"sí\" with the accent means yes. \"si\" without the ac
+[... 18973 more characters left out]
+
+## TOOL RESULT
+
+>       assert report.problems == [], report.summary()
+E       AssertionError: Replay of 2026-12-15_10-31-47_live_u0_EvPjHp3oNSKHfMDUQeU1tg6jffIoMBCE.jsonl
+E           Delegation item_EvPjrUVSH0NnhULPQvo81
+E             saved tools:  (no tool); tool delay 3783.5 ms
+E             replay tools: (no tool); tool delay 97.5 ms
+E           Delegation item_EvPkGYr6NZl0TejE7OHEb
+E             saved tools:  find_patient 0.5 ms, list_open_slots 0.6 ms; tool delay 4592.0 ms
+E             replay tools: find_patient 0.1 ms, list_open_slots 0.0 ms; tool delay 116.3 ms
+E           Delegation item_EvPkZJZWaDZcm4VgfDAWC
+E             saved tools:  list_open_slots 0.4 ms; tool delay 4063.8 ms
+E             replay tools: list_open_slots 0.0 ms; tool delay 101.7 ms
+E           Delegation item_EvPkrP9grin3qhsJFusBA
+E             saved tools:  list_open_slots 0.4 ms; tool delay 13305.8 ms
+E             replay tools: list_open_slots 0.1 ms; tool delay 265.4 ms
+E           Delegation item_EvPlJCOIgOnlFUOpmTlap
+E             saved tools:  find_patient 1.0 ms; tool delay 16123.1 ms
+E             replay tools: (no tool); tool delay 404.2 ms
+E           Delegation item_EvPlm7Ka4QG6HbeTvXjlE
+E             save
+[... 1895 more characters left out]
+
+## CLAUDE
+
+The new tests pass. Seven other tests fail. I will read each failure, because a replay difference can be a correct result of the fix or a defect.
+
+## TOOL CALL: Bash
+
+{
+ "command": ".venv/bin/python -m pytest -q tests/test_backend.py tests/test_delegation.py tests/test_office_facts.py 2>&1 | grep -E \"^E|^>|^tests\" | cut -c1-900 | head -50; .venv/bin/python -m pytest -q tests/test_replay.py 2>&1 | grep -E \"    - Deleg\" | sort -u",
+ "description": "Show the failing assertions and replay differences"
+}
+
+## TOOL CALL: Bash
+
+{
+ "command": "cat > /private/tmp/claude-503/s/000609894847/scratchpad/show.py <<'E'\nimport json,sys\ncur=None;buf=''\ndef flush():\n    global buf\n    if buf: print(cur,':',buf)\n    buf=''\nfor l in open(sys.argv[1]):\n    d=json.loads(l); e=d.get('event')\n    if e and 'transcript.delta' in e['type']:\n        w='CALLER' if 'input' in e['type'] else 'AI'\n        if w!=cur: flush(); cur=w\n        buf+=e.get('delta','')\n    elif d['record'] in('delegation_write','delegation_start','delegation_result'):\n        flush(); print('   ##',d['record'],d['delegation_id'],d.get('action',''),d.get('tool',''))\nflush()\nE\nfor f in saved_calls/2026-12-15_08-56-40* saved_calls/2026-12-15_09-56-12*; do echo \"=== $f\"; .venv/bin/python /private/tmp/claude-503/s/000609894847/scratchpad/show.py $f; done",
+ "description": "Print the speech and the writes of the two other differing saved calls"
+}
+
+## TOOL RESULT
+
+>       assert follow_up_prompt.count("Today is") == 1
+E       assert 2 == 1
+E        +  where 2 = <built-in method count of str object at 0x7aac13ce00>('Today is')
+E        +    where <built-in method count of str object at 0x7aac13ce00> = 'Today is Tuesday, 15 December 2026. The date in the format YYYY-MM-DD is 2026-12-15. The next 14 days are: Wednesday,...you mean tomorrow, December 16, or Wednesday, December 23?"\n\nYou book dental appointments. Call the tools to answer.'.count
+tests/test_backend.py:641: AssertionError
+>       assert follow_up_prompt.count("Today is") == 1
+E       assert 2 == 1
+E        +  where 2 = <built-in method count of str object at 0x7aac75f800>('Today is')
+E        +    where <built-in method count of str object at 0x7aac75f800> = 'Today is Tuesday, 15 December 2026. The date in the format YYYY-MM-DD is 2026-12-15. The next 14 days are: Wednesday,...you mean tomorrow, December 16, or Wednesday, December 23?"\n\nYou book dental appointments. Call the tools to answer.'.count
+tests/test_backend.py:641: AssertionError
+>       assert "A thank-you or a goodbye is not a yes" in prompt
+E       AssertionError: assert 'A thank-you or a goodbye is not a yes' in '
+[... 958 more characters left out]
+
+## TOOL RESULT
+
+=== saved_calls/2026-12-15_08-56-40_live_u2_EvOFEp3oMcwkgpEywu2ahGgWxDx6g8Iq.jsonl
+AI :  Hi, I’m the AI assistant for the dental office—how can I help today?
+CALLER :  Hi, I'd like to book a teeth cleaning
+AI :  Mm-hm.
+CALLER : , please
+AI :  Sure, can I get your full name, please?
+CALLER :  My name is Maria Gonzales
+AI :  Thank you—let me spell that back to you: M A R I A, G O N Z A L E S. Is that
+CALLER :  Yes, that's right
+AI :  Thanks, Maria—what day would you prefer for your cleaning?
+CALLER :  The earliest morning appointment you have, please
+   ## delegation_start item_EvOFx1o5I6lYlmOkzLQWL  
+AI :  Mm-hm.
+   ## delegation_result item_EvOFx1o5I6lYlmOkzLQWL  
+AI :  I found a close match under Maria Gonzalez, and the earliest available morning time is today, Tuesday,
+CALLER :  The first time you said works for me
+   ## delegation_start item_EvOGANyDABDYMgXY49WFD  
+AI :  Great, one moment while I pull that up.
+   ## delegation_write item_EvOGANyDABDYMgXY49WFD stored book_appointment
+CALLER :  Yes, please book it
+   ## delegation_start item_EvOGM5U55BKJFn3JvSxo1  
+AI :  One moment.
+   ## delegation_result item_EvOGANyDABDYMgXY49WFD  
+AI :  You’re
+   ## delegation_write item_EvOGM
+[... 2224 more characters left out]
+
+## CLAUDE
+
+The two older replay differences are correct: in both calls, the server booked after "Great, thank you. Bye". I will now check the office facts test and the third replay difference.
+
+## TOOL CALL: Bash
+
+{
+ "command": "sed -n 1,111p tests/test_office_facts.py; .venv/bin/python -c \"\nfrom receptionist import clock\nfrom datetime import datetime\nl=clock.date_line(datetime(2026,12,15,10)); print(len(l)); print(l)\"",
+ "description": "Read the office facts test and print the new date sentences"
+}
+
+## TOOL RESULT
+
+"""Tests for the office facts listener (receptionist/listeners/office_facts.py).
+
+The listener calls the office facts tool at session.started and sends the result to GPT-Live
+with session.thinking.append. The fake connection records each message.
+"""
+
+import importlib
+from datetime import datetime
+from types import SimpleNamespace
+
+import pytest
+
+from receptionist import clock
+from receptionist.sideband import Call
+from receptionist.tool_text import MAX_CONTENT_CHARACTERS
+from receptionist.tools import READ, WRITE, Tool, ToolSet, load_tools
+
+office_facts = importlib.import_module("receptionist.listeners.office_facts")
+call_log = importlib.import_module("receptionist.listeners.call_log")
+
+NOW = datetime(2026, 12, 14, 7, 0)
+STARTED = {"type": "session.started", "event_id": "event_1", "session": {"id": "live_test"}}
+
+
+@pytest.fixture(autouse=True)
+def fixed_clock(monkeypatch):
+    monkeypatch.setattr(clock, "now", lambda: NOW)
+
+
+@pytest.fixture(autouse=True)
+def log_folder(tmp_path, monkeypatch):
+    monkeypatch.setattr(call_log, "LOG_FOLDER", tmp_path / "logs")
+
+
+class FakeConnection:
+    def __init__(self, fail=False):
+        self.sent = []
+        self.fail = fail
+        self.ses
+[... 5068 more characters left out]
+
+## TOOL CALL: Bash
+
+{
+ "command": ".venv/bin/python - <<'E'\ndef sub(p, pairs):\n    s=open(p).read()\n    for a,b in pairs:\n        assert s.count(a)==1,(p,s.count(a),a[:70]); s=s.replace(a,b)\n    open(p,'w').write(s)\nsub('receptionist/clock.py',[\n('''        f\"Today is a {weekday}, so \\\\\"{weekday}\\\\\" alone is unclear. \"\n''','''        f\"The word \\\\\"{weekday}\\\\\" alone is unclear, because the weekday of today is {weekday}. \"\n'''),\n('''# \"Next\" with a weekday is unclear''','''# The name of today's weekday alone is also unclear: on a Tuesday, \"Tuesday\" can mean today or the Tuesday 7 days later.\n# \"Next\" with a weekday is unclear'''),\n])\nsub('tests/test_clock.py',[\n('''        \"Today is a Tuesday, so \\\\\"Tuesday\\\\\" alone is unclear. \"\n''','''        \"The word \\\\\"Tuesday\\\\\" alone is unclear, because the weekday of today is Tuesday. \"\n''')])\nsub('tests/test_office_facts.py',[\n('''    [message] = connection.sent\n    assert message[\"delegation_id\"] is None\n    assert message[\"event_id\"] == \"office_facts_1\"\n    assert message[\"content\"].startswith(office_facts.INTRO + \" Today is Monday, 14 December 2026.\")\n    assert message[\"content\"].endswith(''','''    assert [message[\"delegation_id\"] for message in connection.sent] == [None] * len(connection.sent)\n    assert connection.sent[0][\"event_id\"] == \"office_facts_1\"\n    # The date sentences and the facts together can be longer than one message.\n    content = \" \".join(message[\"c
+[... 2135 more characters left out]
+
+## TOOL RESULT
+
+........................................................................ [ 35%]
+........................................................................ [ 46%]
+........................................................................ [ 58%]
+........................................................................ [ 70%]
+........................................................................ [ 81%]
+........................................................................ [ 93%]
+.......................................                                  [100%]
+615 passed in 40.17s
+ kairos_project/PRD.md                              |  2 +-
+ kairos_project/README.md                           | 24 +++---
+ kairos_project/receptionist/clock.py               |  9 ++-
+ .../receptionist/listeners/delegation.py           | 58 +++++++++++---
+ kairos_project/receptionist/pending_writes.py      | 67 +++++++++++-----
+ kairos_project/receptionist/tool_text.py           | 16 ++++
+ kairos_project/receptionist/tools/office_store.py  |  5 +-
+ .../sectors/dental/workflows/book_appointment.toml |  2 +-
+ kairos_project/sectors/physical_therapy/adapter.py |  5 +-
+ .../workflows/book_appointment.toml          
+[... 702 more characters left out]
+
+## CLAUDE
+
+All 615 tests pass. I will run the text test once.
+
+## TOOL CALL: Bash
+
+{
+ "command": ".venv/bin/python scripted_calls/text_booking.py; echo \"exit $?\"",
+ "description": "Run the booking text test once with the real backend model",
+ "timeout": 300000
+}
+
+## TOOL RESULT
+
+Receptionist: Hi, I'm the dental office's AI assistant. How can I help today?
+      Caller: Hi. I'd like to book a teeth cleaning, please.
+Receptionist: Sure. What's your full name?
+      Caller: My name is Maria Gonzales.
+Receptionist: Thank you. Let me spell that back: M A R I A, G O N Z A L E S. Is that right?
+      Caller: Yes, that's right.
+Receptionist: Thanks, Maria. What day would you prefer for the cleaning?
+      Caller: The earliest morning appointment you have, please.
+              [backend first, 4838 ms, OpenAI processing 4478.0 ms, requests sent 2, answer from 1, tokens in 2248, out 21, reasoning 0, tool calls: ['choose_workflow']]
+              [backend book_appointment, 2157 ms, OpenAI processing 2070.0 ms, requests sent 1, answer from 1, tokens in 1820, out 49, reasoning 0, tool calls: ['find_patient', 'list_open_slots']]
+              [delegation_tool: {'tool': 'find_patient', 'is_error': False}]
+              [delegation_tool: {'tool': 'list_open_slots', 'is_error': False}]
+              [backend book_appointment, 2626 ms, OpenAI processing 2481.0 ms, requests sent 1, answer from 1, tokens in 2378, out 45, reasoning 0, tool calls: []]
+Receptionist: I found a re
+[... 1764 more characters left out]
+
+## CLAUDE
+
+The text test booked the visit. I will commit only the files of the four fixes, without your uncommitted `README.md` edits.
+
+## TOOL CALL: Bash
+
+{
+ "command": "git diff --cached --stat | tail -3; git add PRD.md receptionist/agreement.py receptionist/clock.py receptionist/listeners/delegation.py receptionist/pending_writes.py receptionist/tool_text.py receptionist/tools/office_store.py sectors/dental/workflows/book_appointment.toml sectors/physical_therapy/adapter.py sectors/physical_therapy/workflows/book_appointment.toml sectors/primary_care/workflows/book_appointment.toml tests/test_agreement.py tests/test_booking_workflows.py tests/test_clock.py tests/test_delegation.py tests/test_office_facts.py tests/test_pending_writes.py tests/test_replay.py && git commit -q -F - <<'E'\nCheck the caller's agreement in code and fix three more defects of the call of 2026-12-15 10:31\n\n- Run a stored write only when the caller's reply has a clear agreement word in English or Spanish\n  and is not a question. Otherwise the receptionist asks again.\n- Remove the reason of old appointments from the tool results of the booking workflows. Ask the caller.\n- Let one delegation change the workflow at most once.\n- Ask \"today or next week?\" when the caller says the name of today's weekday.\nE\ngit show --stat --format='%h %s%n%b' HEAD | tail -30; git status --short . | head",
+ "description": "Commit the files of the four fixes"
+}
+
+## TOOL RESULT
+
+f803e85 Check the caller's agreement in code and fix three more defects of the call of 2026-12-15 10:31
+- Run a stored write only when the caller's reply has a clear agreement word in English or Spanish
+  and is not a question. Otherwise the receptionist asks again.
+- Remove the reason of old appointments from the tool results of the booking workflows. Ask the caller.
+- Let one delegation change the workflow at most once.
+- Ask "today or next week?" when the caller says the name of today's weekday.
+
+
+ kairos_project/PRD.md                              |  2 +-
+ kairos_project/receptionist/agreement.py           | 93 ++++++++++++++++++++++
+ kairos_project/receptionist/clock.py               |  9 ++-
+ .../receptionist/listeners/delegation.py           | 58 +++++++++++---
+ kairos_project/receptionist/pending_writes.py      | 67 +++++++++++-----
+ kairos_project/receptionist/tool_text.py           | 16 ++++
+ kairos_project/receptionist/tools/office_store.py  |  5 +-
+ .../sectors/dental/workflows/book_appointment.toml |  2 +-
+ kairos_project/sectors/physical_therapy/adapter.py |  5 +-
+ .../workflows/book_appointment.toml                |  2 +-
+ .../primary_care/workflows/book_appointment.
+[... 694 more characters left out]
+
+## CLAUDE
+
+I fixed the four defects and committed the fixes as `f803e85`. All 615 tests pass. The text test booked the visit.
+
+1. **Agreement:** The server books only after a clear agreement word, and never after a question. The server also asks again after a reply with a word such as "no", "but" or "wait". "Okay" and "great" do not count as agreement.
+2. **Visit reason:** The server removes old visit reasons from the data that the backend model gets for a booking. The prompt tells the backend model to ask the caller.
+3. **Workflow:** A delegation can change the workflow once. The server then removes the tool that changes the workflow.
+4. **Weekday:** The date instructions tell GPT-Live and the backend model to ask "Do you mean today or next week?".
+
+The text test did not include a missing visit reason or today's weekday name. Please check fixes 2 and 4 in a voice call.
+
+In the text test, two backend requests took 11 and 13 seconds. OpenAI's processing time caused the delay.
+
+The replay test now expects no booking in two older saved calls. In the two calls, the server booked after "Great, thank you. Bye".
+
+I did not change or commit `README.md`, because the file has your uncommitted edits. The sentence "The backend model judges whether the caller agreed" in `README.md` is now wrong.
+
+Should I correct the sentence in `README.md`?
+
