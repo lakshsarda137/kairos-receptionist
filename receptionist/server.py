@@ -26,7 +26,7 @@ from urllib.parse import urlsplit
 from aiohttp import WSMsgType, web
 
 from receptionist import speech, typed_text
-from receptionist.events import CALLER_TEXT, PageMessageError, call_listeners, parse_page_message
+from receptionist.events import CALLER_TEXT, CALLER_TYPING, PageMessageError, call_listeners, parse_page_message
 from receptionist.listeners import load_listeners
 from receptionist.sector import Sector, current_sector
 from receptionist.session import PROMPTS_FOLDER, build_session_config, create_session
@@ -181,6 +181,9 @@ def create_app(
                     continue
                 if measurement["type"] == CALLER_TEXT:
                     await typed_text.receive(call, measurement)
+                    continue
+                if measurement["type"] == CALLER_TYPING:
+                    await call_listeners(call.listeners, "on_caller_typing", call)
                     continue
                 await call_listeners(call.listeners, "on_audio_measurement", call, measurement)
         finally:

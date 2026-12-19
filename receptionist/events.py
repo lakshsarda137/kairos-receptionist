@@ -15,10 +15,15 @@ The page sends one message for each text that the caller types:
     {"type": "caller.text", "time_ms": 1734100000789.0, "text": "I need a cleaning"}
         receptionist/typed_text.py passes the text to the listeners and makes speech from the text.
 
+The page sends one message about every second while the caller types a message:
+
+    {"type": "caller.typing"}
+        The caller is present. receptionist/listeners/silence.py does not count the time as silence.
+
 "time_ms" is milliseconds since 1 January 1970, from the clock of the page computer.
 The page and the server run on the same computer, so the two clocks agree.
 
-The server sends three kinds of messages to the page:
+The server sends four kinds of messages to the page:
 
     {"type": "turn.delay", "turn": 3, "reply_delay_ms": 640.0, "tool_delay_ms": null, "answer_ms": 640.0}
         The reply delay and the tool delay of one turn. A delay is null when the turn has no
@@ -29,6 +34,9 @@ The server sends three kinds of messages to the page:
 
     {"type": "caller.speech_failed"}
         The server could not make speech from a typed message.
+
+    {"type": "call.ending", "reason": "silence"}
+        The server ends the call, because the caller did not answer.
 """
 
 import base64
@@ -44,6 +52,8 @@ log = logging.getLogger(__name__)
 AUDIO_LEVEL = "audio.level"
 AUDIO_SPEECH = "audio.speech"
 CALLER_TEXT = "caller.text"
+CALLER_TYPING = "caller.typing"
+CALL_ENDING = "call.ending"
 TURN_DELAY = "turn.delay"
 CALLER_SPEECH = "caller.speech"
 CALLER_SPEECH_FAILED = "caller.speech_failed"
@@ -57,9 +67,10 @@ MAX_CALLER_TEXT_CHARACTERS = 500
 #   on_call_start(call)                  after the session is created
 #   on_session_event(call, event)        for each event from the sideband WebSocket (a dict)
 #   on_audio_measurement(call, message)  for each audio measurement from the page (a dict)
+#   on_caller_typing(call)               about every second while the caller types a message on the page
 #   on_call_end(call)                    once, after the call ends
 # A function may be a plain function or an async function.
-LISTENER_FUNCTIONS = ("on_call_start", "on_session_event", "on_audio_measurement", "on_call_end")
+LISTENER_FUNCTIONS = ("on_call_start", "on_session_event", "on_audio_measurement", "on_caller_typing", "on_call_end")
 
 
 class PageMessageError(ValueError):
@@ -87,6 +98,10 @@ def caller_speech(wav: bytes) -> dict:
 
 def caller_speech_failed() -> dict:
     return {"type": CALLER_SPEECH_FAILED}
+
+
+def call_ending(reason: str) -> dict:
+    return {"type": CALL_ENDING, "reason": reason}
 
 
 def _number(message: dict, key: str, low: float | None = None, high: float | None = None) -> float:
@@ -126,6 +141,8 @@ def parse_page_message(text: str) -> dict:
         if not 0 < len(text) <= MAX_CALLER_TEXT_CHARACTERS:
             raise PageMessageError(f"'text' must be text with 1 to {MAX_CALLER_TEXT_CHARACTERS} characters")
         return {"type": CALLER_TEXT, "time_ms": _number(message, "time_ms"), "text": text}
+    if kind == CALLER_TYPING:
+        return {"type": CALLER_TYPING}
     raise PageMessageError(f"unknown message type {kind!r}")
 
 

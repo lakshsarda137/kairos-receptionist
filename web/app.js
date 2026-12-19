@@ -27,6 +27,8 @@
   const REPLY_END_HOLD_MS = 300;       // silence that ends a period of receptionist speech
   const GREETING_QUIET_MS = 700;       // silence after the greeting that ends the greeting
   const GREETING_MAX_WAIT_MS = 8000;   // longest wait for a greeting after the start of the session
+  const TYPING_SEND_INTERVAL_MS = 1000; // how often the page tells the server that the caller types
+  const DRAFT_MAX_MS = 60000;          // an unsent text counts as typing this long after the last key
   const HEARD_TAIL_MS = 2000;          // GPT-Live writes the transcript of typed speech at most this long after the speech
   const MIC_SETTLE_MS = 200;           // the page ignores the microphone level this long after the microphone opens
   const ICE_WAIT_MS = 2000;            // longest wait for the browser to collect network addresses
@@ -363,6 +365,7 @@
           if (call === thisCall) ui.setStatus(`The page could not play the typed message (${error.name}).`, "error");
         });
       }
+      if (message.type === "call.ending" && call) call.endReason = message.reason;
       if (message.type === "caller.speech_failed") {
         ui.setStatus("The server could not make speech from your message. The server window shows the reason.", "error");
       }
@@ -391,7 +394,12 @@
         break;
       case "session.closed":
         if (call) call.closedReason = event.reason || "unknown";
-        finishCall(`Call ended. Reason from OpenAI: ${event.reason || "not given"}.`, "idle");
+        finishCall(
+          call && call.endReason === "silence"
+            ? "Call ended, because the receptionist got no answer. Press Start call to call again."
+            : `Call ended. Reason from OpenAI: ${event.reason || "not given"}.`,
+          "idle",
+        );
         break;
       case "error": {
         const detail = (event.error && event.error.message) || event.message || "no message";
@@ -497,6 +505,15 @@
     else if (call.greetingEndedAt === Infinity) call.greetingEndedAt = now;
     const over = call.greetingEndedAt === null ? now - call.startedAt >= GREETING_MAX_WAIT_MS : now - call.greetingEndedAt >= GREETING_QUIET_MS;
     if (over) call.greeted = true;
+  }
+
+  // Tells the server that the caller types, so the time is not a silence. A text that the caller has not sent yet also counts.
+  function sendTyping(now) {
+    const sinceKey = now - call.lastKeyAt;
+    const typing = sinceKey < TYPING_SEND_INTERVAL_MS || (elements.typedText.value !== "" && sinceKey < DRAFT_MAX_MS);
+    if (!typing || now - call.lastTypingSent < TYPING_SEND_INTERVAL_MS) return;
+    call.lastTypingSent = now;
+    sendToServer({ type: "caller.typing" });
   }
 
   function sendWaitingTexts() {
@@ -612,7 +629,10 @@
 
     checkGreeting(now);
     sendWaitingTexts();
-    if (mode === "type") updateTypedBox();
+    if (mode === "type") {
+      updateTypedBox();
+      sendTyping(now);
+    }
 
     call.micDisplay = call.caller.displayLevel(micLevel);
     call.replyDisplay = call.receptionist.displayLevel(replyLevel);
@@ -688,6 +708,9 @@
       startedAt: 0,
       greeted: false,
       greetingEndedAt: null,  // null before the greeting, Infinity while the receptionist speaks
+      lastKeyAt: -Infinity,
+      lastTypingSent: -Infinity,
+      endReason: null,
       waitingTexts: [],       // typed messages that wait for the end of the greeting
       lastLevelSent: 0,
       micDisplay: 0,
@@ -803,6 +826,7 @@
   elements.end.addEventListener("click", endCall);
   elements.mode.addEventListener("click", switchMode);
   elements.typedForm.addEventListener("submit", sendTypedText);
+  elements.typedText.addEventListener("input", () => { if (call) call.lastKeyAt = clockMs(); });
 
   // Closing the tab ends the session, so OpenAI stops charging for the session.
   // The server also closes the session when the page socket closes.
