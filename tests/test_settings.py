@@ -8,6 +8,7 @@ from receptionist.settings import MissingSettingError, Settings, get_settings, l
 FULL_ENV = """
 OPENAI_API_KEY=sk-test-123
 LIVE_MODEL=gpt-live-1.1
+LIVE_VOICE=marin
 BACKEND_PROVIDER=bedrock
 AWS_PROFILE=work
 AWS_REGION=eu-west-1
@@ -36,6 +37,7 @@ def test_reads_every_setting(tmp_path):
         openai_backend_model="gpt-6-luna",
         openai_reasoning_effort="low",
         sector="primary_care",
+        live_voice="marin",
     )
 
 
@@ -45,6 +47,11 @@ def test_optional_settings_use_defaults(tmp_path):
     assert result.backend_provider == "openai"
     assert result.sector == "dental"
     assert result.openai_reasoning_effort == "none"
+
+
+def test_without_a_live_voice_the_setting_is_empty(tmp_path):
+    result = load_settings(write_env(tmp_path, "OPENAI_API_KEY=sk-test\nOPENAI_BACKEND_MODEL=gpt-6-luna\nLIVE_VOICE=\n"), environ={})
+    assert result.live_voice == ""
 
 
 def test_reasoning_effort_is_read_in_lower_case(tmp_path):

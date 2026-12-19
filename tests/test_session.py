@@ -173,6 +173,7 @@ def make_settings():
         bedrock_backend_model="",
         openai_backend_model="gpt-6-luna",
         sector="dental",
+        live_voice="marin",
     )
 
 
@@ -269,6 +270,16 @@ def test_session_config_without_greeting_file_has_no_startup_message(project):
     assert "input" not in config
 
 
+def test_session_config_has_the_voice_in_audio_output(project):
+    config = build_session_config("gpt-live-1.1", project.prompts, project.greeting, voice="marin")
+    assert config["audio"] == {"output": {"voice": "marin"}}
+
+
+def test_session_config_without_a_voice_has_no_audio_field(project):
+    """OpenAI then uses the default voice."""
+    assert "audio" not in build_session_config("gpt-live-1.1", project.prompts, project.greeting)
+
+
 # ---------------------------------------------------------------- session creation
 
 
@@ -284,6 +295,7 @@ async def test_server_returns_a_session_to_a_test_client(project):
         call = fake.create_calls[0]
         assert call["transport"] == {"type": "webrtc", "sdp": OFFER_SDP}
         assert call["session"]["model"] == "gpt-live-1.1"
+        assert call["session"]["audio"]["output"]["voice"] == "marin"
         assert call["session"]["delegation"]["type"] == "client"
     finally:
         await client.close()

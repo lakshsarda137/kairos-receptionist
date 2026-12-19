@@ -39,11 +39,14 @@ def build_session_config(
     prompts_dir: Path = PROMPTS_FOLDER,
     greeting_file: Path | None = None,
     sector_instructions: str = "",
+    voice: str = "",
 ) -> dict:
     """Return the "session" object for POST /v1/live/sessions.
 
     The instructions are the shared prompt files in prompts_dir, then sector_instructions.
     sector_instructions is the text from Sector.instructions(): the sector prompt files and the emergency rules.
+    voice is the name of the GPT-Live voice. With an empty voice, the session uses the default voice of OpenAI.
+    The voice cannot change after the start of the session.
     greeting_file is the greeting file of the sector. With no greeting file, the session has no startup message.
     """
     shared = read_instructions(prompts_dir)
@@ -53,6 +56,8 @@ def build_session_config(
         "instructions": instructions,
         "delegation": {"type": "client", "acknowledgement_delay_ms": ACKNOWLEDGEMENT_DELAY_MS},
     }
+    if voice:
+        config["audio"] = {"output": {"voice": voice}}
     greeting = read_greeting(greeting_file) if greeting_file is not None else None
     if greeting:
         # The OpenAI Sessions guide: "Add the message to session.input with role: "developer"

@@ -131,7 +131,9 @@ def create_app(
         if not isinstance(offer, str) or not offer.strip():
             return _error(400, "The body needs an 'sdp' text value.")
 
-        session_config = build_session_config(settings.live_model, prompts_dir, greeting_file, sector_instructions)
+        session_config = build_session_config(
+            settings.live_model, prompts_dir, greeting_file, sector_instructions, voice=settings.live_voice
+        )
         try:
             session_id, answer_sdp = await create_session(client, session_config, offer)
         except Exception as error:

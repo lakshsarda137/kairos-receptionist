@@ -10,6 +10,8 @@ cp .env.example .env    # set OPENAI_API_KEY in .env
 uv run python -m receptionist.server
 ```
 
+`LIVE_VOICE` in `.env` sets the voice of the receptionist. The value in `.env.example` is `luciernaga`, a Spanish voice with a Mexican accent. Without a value, OpenAI uses the default voice `marin`.
+
 Open http://127.0.0.1:8000 in a browser and press "Start call". Run the tests with `uv run pytest`. The tests need the `.env` file and no API key.
 
 ## Approach
@@ -33,6 +35,7 @@ I wrote the sample tools and the sample data in `sectors/`. The file `sectors/de
 | GPT-Live answers alone when no data is needed. The server sends the office facts to GPT-Live at the start of the call. | An answer starts after about 1.4 seconds. An answer through the backend model starts after 5 seconds or more. | The method fits only a small set of facts. |
 | The backend model runs with reasoning effort "none". | A usual backend request takes 1 to 2 seconds. With the default effort, a request took 2.5 to 4 seconds. | A booking needs 7 backend requests, 1 more than with the default effort. |
 | The server checks the confirmation in code. The server stores a change. The server runs the change after GPT-Live has read the details and the caller has agreed. | A prompt alone cannot guarantee the confirmation. | Each booking needs one more turn. The server accepts only a clear agreement word, such as "yes". After a reply such as "okay", the receptionist asks one more time. |
+| The server checks the identity of the caller in code. `find_patient` needs the full name and the exact date of birth, and returns the same error whichever is wrong. The server refuses a patient ID or an appointment ID that was not verified in the current call. | A person who knows only the name of a patient cannot cancel or move the appointment of the patient. | Each call about a patient record needs one more question. |
 | The page mutes the reply when the caller speaks over the reply. The server then tells GPT-Live to stop and to answer every open question. | GPT-Live can continue to speak for a short time after an interruption. | The page detects speech by volume, so a loud noise can also mute a reply. |
 | One folder per practice type contains the greeting, the prompts, the emergency rules, the tools and the workflows. `SECTOR` in `.env` selects the folder. | The same server runs a dental, a primary care and a physical therapy practice. | A person must write the emergency rules of each practice type from a published source. |
 | The server writes a log of every call. Tests replay saved calls with no API request. | A code change can be checked against real calls at no cost. | Each log contains the caller audio, 6 to 8 MB per call. |
@@ -55,6 +58,8 @@ A scripted audio file was the caller in every row, except the first row. Two of 
 
 - Some backend requests take 4 to 13 seconds with normal token counts. OpenAI's processing time accounts for the delay. I have not found the cause.
 - The receptionist does not react to a long silence.
+- The server does not limit the number of dates of birth that a caller can try in one call.
+- The latency measurements are from before the question for the date of birth and from before the change of the voice.
 
 ## Session transcripts
 

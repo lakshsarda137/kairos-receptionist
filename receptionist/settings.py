@@ -45,6 +45,9 @@ class Settings:
     # The name of the sector folder in sectors/. The sector folder sets the greeting, the sector prompts,
     # the emergency rules, the tool adapter module and the workflow folder.
     sector: str = DEFAULT_SECTOR
+    # The voice of GPT-Live, sent as audio.output.voice. With an empty value, the server sends no voice,
+    # and OpenAI uses the default voice "marin". The OpenAI Sessions guide lists the voice names.
+    live_voice: str = ""
 
 
 def load_settings(env_file: Path, environ: Mapping[str, str] | None = None) -> Settings:
@@ -102,6 +105,7 @@ def load_settings(env_file: Path, environ: Mapping[str, str] | None = None) -> S
         openai_backend_model=openai_backend_model,
         openai_reasoning_effort=reasoning_effort,
         sector=read("SECTOR", DEFAULT_SECTOR),
+        live_voice=read("LIVE_VOICE"),
     )
 
 
