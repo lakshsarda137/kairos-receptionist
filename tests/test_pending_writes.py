@@ -102,9 +102,9 @@ def test_the_reply_is_the_last_caller_entry_after_the_reading():
     transcript = request_transcript()
     mark = mark_transcript(transcript)
     asked = [*with_reading(transcript), entry("caller", QUESTION)]
-    assert caller_reply_after_reading(asked, mark) == QUESTION
+    assert caller_reply_after_reading(asked, mark).text == QUESTION
     answered = [*asked, entry("receptionist", "Sorry. Shall I book the visit?"), entry("caller", "Yes.")]
-    assert caller_reply_after_reading(answered, mark) == "Yes."
+    assert caller_reply_after_reading(answered, mark).text == "Yes."
 
 
 def test_a_thank_you_after_the_yes_does_not_replace_the_yes():
@@ -112,9 +112,9 @@ def test_a_thank_you_after_the_yes_does_not_replace_the_yes():
     transcript = request_transcript()
     mark = mark_transcript(transcript)
     thanked = [*with_yes(with_reading(transcript)), entry("receptionist", "One moment."), entry("caller", "Thanks.")]
-    assert caller_reply_after_reading(thanked, mark) == "Yes."
+    assert caller_reply_after_reading(thanked, mark).text == "Yes."
     only_thanks = [*with_reading(transcript), entry("caller", "Great, thank you.")]
-    assert caller_reply_after_reading(only_thanks, mark) == "Great, thank you."
+    assert caller_reply_after_reading(only_thanks, mark).text == "Great, thank you."
 
 
 def test_an_empty_transcript_has_a_mark():
@@ -174,6 +174,49 @@ def test_a_reply_without_a_clear_agreement_waits_and_a_later_yes_runs_the_write(
     assert writes.current.delegation_id == "item_1"
     asked_again = with_yes([*replied, entry("receptionist", "Shall I book the visit?")])
     assert writes.check("book_appointment", BOOKING, "item_3", asked_again).action == RUN
+
+
+def check_after(*entries):
+    """Store the booking, send the question, add the entries and request the booking again. Return the action."""
+    writes = PendingWrites()
+    transcript = request_transcript()
+    stored = writes.check("book_appointment", BOOKING, "item_1", transcript).write
+    writes.question_sent(stored, transcript)
+    return writes.check("book_appointment", BOOKING, "item_2", [*transcript, *entries]).action
+
+
+ASK = entry("receptionist", "Maria, Monday at nine for a cleaning. Shall I book the visit?")
+PARKING = [entry("caller", "Is there parking?"), entry("receptionist", "Yes, behind the building.")]
+
+
+@pytest.mark.parametrize("reply", ["Okay.", "Sounds good.", "Okay, sounds good, thank you."])
+def test_okay_runs_the_write_only_directly_after_the_confirmation_question(reply):
+    okay = entry("caller", reply)
+    assert check_after(ASK, okay) == RUN
+    # The receptionist read the details and asked no question.
+    assert check_after(entry("receptionist", "Maria, Monday at nine for a cleaning."), okay) == WAIT
+    # The caller accepts the answer about parking, not the booking.
+    assert check_after(ASK, *PARKING, okay) == WAIT
+    # The receptionist asks again, and "okay" then answers the question.
+    assert check_after(ASK, *PARKING, entry("receptionist", "Shall I book the visit?"), okay) == RUN
+    assert check_after(ASK, entry("caller", "No."), entry("receptionist", "No problem."), okay) == WAIT
+
+
+def test_a_later_okay_does_not_replace_an_earlier_answer():
+    one_moment = entry("receptionist", "One moment.")
+    assert check_after(ASK, entry("caller", "Yes."), one_moment, entry("caller", "Okay.")) == RUN
+    assert check_after(ASK, entry("caller", "Okay."), one_moment, entry("caller", "Thanks.")) == RUN
+    assert check_after(ASK, entry("caller", "Okay."), one_moment, entry("caller", "Wait, not Monday.")) == WAIT
+
+
+def test_a_question_before_the_reading_mark_does_not_count():
+    """The same receptionist entry has an older question before the mark and no new question after the mark."""
+    writes = PendingWrites()
+    transcript = [*request_transcript(), entry("receptionist", "Is that correct?")]
+    stored = writes.check("book_appointment", BOOKING, "item_1", transcript).write
+    writes.question_sent(stored, transcript)
+    later = [*transcript[:-1], entry("receptionist", "Is that correct? One moment."), entry("caller", "Okay.")]
+    assert writes.check("book_appointment", BOOKING, "item_2", later).action == WAIT
 
 
 def test_a_yes_before_the_server_sent_the_question_waits():

@@ -185,8 +185,9 @@ MAX_EARLIER_RESULTS_CHARACTERS = 6000
 PENDING_NOTE = (
     "A write waits for the caller's yes: {tool} with the arguments {arguments}. "
     "Only a clear yes to the details counts, such as \"yes\" or \"yes, please\". "
+    "\"Okay\" and \"sounds good\" are also a clear yes, but only directly after the question for the yes. "
     "When the caller says a clear yes after the reading of the details, call {tool} again with the same arguments. "
-    "A thank-you, a goodbye or a question is not a yes. For any answer that is not a clear yes, do not call {tool}. "
+    "A thank-you alone, a goodbye alone or a question is not a yes. For any answer that is not a clear yes, do not call {tool}. "
     "When the caller asks a question, answer the question first. "
     "Read the details and ask the caller again to say yes."
 )

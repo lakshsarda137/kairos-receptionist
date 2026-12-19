@@ -1159,7 +1159,7 @@ async def test_the_prompt_of_a_waiting_write_says_that_only_a_clear_yes_counts(b
 
     prompt = backend.requests[-1]["prompt"]
     assert "Only a clear yes" in prompt
-    assert "A thank-you, a goodbye or a question is not a yes" in prompt
+    assert "A thank-you alone, a goodbye alone or a question is not a yes" in prompt
     assert "ask the caller again" in prompt
 
 
@@ -1271,6 +1271,23 @@ async def test_a_question_after_the_reading_does_not_run_the_write(backend):
 
     backend.add(calls(("book_appointment", BOOKING)), say("You're booked."))
     await feed(call, receptionist("Shall I book the visit?"), caller("Sí, por favor."), delegation_created("item_3"))
+    await settle(call)
+    assert not slot_is_open(FIRST_SLOT)
+
+
+async def test_okay_runs_the_write_after_the_confirmation_question_and_not_after_another_answer(backend):
+    call = make_call()
+    await start(call)
+    await first_booking_request(call, backend)
+    backend.add(calls(("book_appointment", BOOKING)), say("Shall I book the visit?"))
+    await feed(
+        call, receptionist(READING), caller("Is there parking?"), receptionist("Yes, behind the building."), caller("Okay."), delegation_created("item_2")
+    )
+    await settle(call)
+    assert slot_is_open(FIRST_SLOT)
+
+    backend.add(calls(("book_appointment", BOOKING)), say("You're booked."))
+    await feed(call, receptionist("Shall I book the visit?"), caller("Okay."), delegation_created("item_3"))
     await settle(call)
     assert not slot_is_open(FIRST_SLOT)
 

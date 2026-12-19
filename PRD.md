@@ -83,7 +83,7 @@ OpenAI's documentation says application code must check a required confirmation.
 
 1. The server never runs a write tool at the first request. The server stores the requested write.
 2. The receptionist reads the details of the stored write to the caller.
-3. The server runs the stored write only when a later delegation requests the same write with the same details. The caller's reply to the reading must contain a clear agreement word in English or Spanish, and the reply must not be a question. Otherwise the receptionist asks again.
+3. The server runs the stored write only when a later delegation requests the same write with the same details. The caller's reply to the reading must contain a clear agreement word in English or Spanish, and the reply must not be a question. "Okay" and "sounds good" are an agreement only directly after the confirmation question. Otherwise the receptionist asks again.
 4. The server discards the stored write when the details change or the caller changes the request.
 
 ## Unexpected input requirements

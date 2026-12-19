@@ -32,11 +32,15 @@ The reading of the details is receptionist speech after the reading mark: a new 
 or new text in a receptionist entry that was the last entry at the mark.
 caller_reply_after_reading() returns the last caller entry that starts after the reading.
 Text that the caller adds to the caller entry of the request does not count.
-A last entry with only courtesy words, such as "Thanks.", does not replace an earlier reply.
+A last entry with only courtesy words, such as "Thanks.", does not replace an earlier reply. An "okay" that does not
+answer the confirmation question does not replace an earlier reply either.
 
 The caller's agreement
 ----------------------
-The write runs only when is_clear_agreement() in receptionist/agreement.py returns True for the reply.
+The write runs when is_clear_agreement() in receptionist/agreement.py returns True for the reply.
+The write also runs after "okay" or "sounds good", but only when the receptionist speech directly before the reply ends with
+the confirmation question. Example without a write: the caller asks about parking after the reading, the receptionist
+answers, and the caller says "okay".
 For any other reply, check() returns WAIT, and the receptionist asks the caller again. The backend model
 also gets the instruction to call the write again only after a clear yes. The code check is required:
 in the call of 2026-12-15 10:31, the backend model called the write after "When did I say it's a cleaning and an exam".
@@ -52,7 +56,7 @@ import json
 from dataclasses import dataclass, field
 from typing import Any, Mapping, Sequence
 
-from receptionist.agreement import is_clear_agreement, is_courtesy
+from receptionist.agreement import asks_for_confirmation, is_clear_agreement, is_courtesy, is_okay_reply
 
 # The actions that PendingWrites.check() returns.
 STORE = "store"
@@ -97,8 +101,25 @@ def _reading_index(transcript: Sequence[Mapping[str, Any]], mark: TranscriptMark
     return None
 
 
-def caller_reply_after_reading(transcript: Sequence[Mapping[str, Any]], mark: TranscriptMark) -> str | None:
-    """Return the text of the last caller entry after the reading of the details, or None when the caller has not replied.
+@dataclass(frozen=True)
+class CallerReply:
+    """One caller entry after the reading. after_question is True when the receptionist speech directly before ends with the confirmation question."""
+
+    text: str
+    after_question: bool
+
+    @property
+    def is_agreement(self) -> bool:
+        return is_clear_agreement(self.text) or (self.after_question and is_okay_reply(self.text))
+
+    @property
+    def adds_nothing(self) -> bool:
+        """True for a "Thanks." or an "Okay." that does not answer the confirmation question."""
+        return not self.is_agreement and (is_courtesy(self.text) or is_okay_reply(self.text))
+
+
+def caller_reply_after_reading(transcript: Sequence[Mapping[str, Any]], mark: TranscriptMark) -> CallerReply | None:
+    """Return the last caller entry after the reading of the details, or None when the caller has not replied.
 
     The function skips later entries with only courtesy words when an earlier reply exists. A caller can
     say "Yes." and then "Thanks." before the backend model requests the write.
@@ -106,10 +127,18 @@ def caller_reply_after_reading(transcript: Sequence[Mapping[str, Any]], mark: Tr
     reading = _reading_index(transcript, mark)
     if reading is None:
         return None
-    replies = [entry["text"].strip() for entry in transcript[reading + 1 :] if entry["speaker"] == CALLER]
+    replies: list[CallerReply] = []
+    # The receptionist speech since the last caller entry. Speech before the mark is not a part of the reading.
+    speech = transcript[reading]["text"][mark.last_entry_length if reading < mark.entry_count else 0 :]
+    for entry in transcript[reading + 1 :]:
+        if entry["speaker"] == CALLER:
+            replies.append(CallerReply(text=entry["text"].strip(), after_question=asks_for_confirmation(speech)))
+            speech = ""
+        else:
+            speech = f"{speech} {entry['text']}"
     if not replies:
         return None
-    return next((reply for reply in reversed(replies) if not is_courtesy(reply)), replies[-1])
+    return next((reply for reply in reversed(replies) if not reply.adds_nothing), replies[-1])
 
 
 def _canonical_value(value: Any) -> Any:
@@ -182,7 +211,7 @@ class PendingWrites:
         STORE: no write was stored, or the stored write has a different tool or different details.
         The request becomes the stored write. A different stored write is discarded and returned in replaced.
         RUN: the request matches the stored write, the server sent the confirmation question, and the caller's
-        reply after the reading of the details is a clear agreement.
+        reply after the reading of the details is an agreement (CallerReply.is_agreement).
         The stored write is removed, so a second request cannot run the same write again.
         WAIT: the request matches the stored write, but the caller has not clearly agreed after the reading.
         The stored write and the mark of the stored write stay.
@@ -194,10 +223,10 @@ class PendingWrites:
             reply = None
             if stored.reading_mark is not None:
                 reply = caller_reply_after_reading(transcript, stored.reading_mark)
-            if reply is not None and is_clear_agreement(reply):
+            if reply is not None and reply.is_agreement:
                 self.current = None
                 return WriteCheck(action=RUN, write=stored)
-            return WriteCheck(action=WAIT, write=stored, caller_reply=reply)
+            return WriteCheck(action=WAIT, write=stored, caller_reply=None if reply is None else reply.text)
         new = PendingWrite(
             tool_name=tool_name,
             arguments=dict(arguments),
