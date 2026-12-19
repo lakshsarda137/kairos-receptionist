@@ -1,6 +1,6 @@
 # Session transcripts
 
-Each file in this folder is the transcript of one Claude Code session for this project. The files are numbered in the order in which the sessions started.
+Each file in this folder is the transcript of one Claude Code session for this project. The files 01 to 11 are numbered in the order in which the sessions started. Session 13 started before session 12 and ended after session 12.
 
 A script wrote each file from the session file on my computer. The script shortened long tool inputs and long tool outputs. The script left out paths and file lists outside the project folder.
 
@@ -18,3 +18,4 @@ A script wrote each file from the session file on my computer. The script shorte
 | `10-sector-setting.txt` | Made `SECTOR` select the practice type and added the physical therapy sector. | `90426f67` |
 | `11-voice-call-fixes.txt` | Fixed four defects that a call with my own voice showed, among them a booking with no clear agreement. | `9295555d` |
 | `12-typed-mode.txt` | Added a typed mode to the call page: the caller types, and the receptionist answers with voice. | `5603c073` |
+| `13-identity-check-voice-and-latency.txt` | Added the identity check with the date of birth and the voice setting. Then shortened the tool turns with five changes to the backend requests. | `6a8dfb51` |

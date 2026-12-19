@@ -32,8 +32,10 @@ I wrote the sample tools and the sample data in `sectors/`. The file `sectors/de
 
 | Decision | Reason | Cost |
 |---|---|---|
-| GPT-Live answers alone when no data is needed. The server sends the office facts to GPT-Live at the start of the call. | An answer starts after about 1.4 seconds. An answer through the backend model starts after 5 seconds or more. | The method fits only a small set of facts. |
-| The backend model runs with reasoning effort "none". | A usual backend request takes 1 to 2 seconds. With the default effort, a request took 2.5 to 4 seconds. | A booking needs 7 backend requests, 1 more than with the default effort. |
+| GPT-Live answers alone when no data is needed. The server sends the office facts to GPT-Live at the start of the call. | An answer starts after about 1.5 seconds. An answer through the backend model starts after about 3 seconds. | The method fits only a small set of facts. |
+| The backend model runs with reasoning effort "none". | A usual backend request takes about 1 second. With the default effort, a request took 2.5 to 4 seconds. | In the text tests of 15 December, a booking needed 1 more backend request than with the default effort. |
+| The server sends each tool result to GPT-Live with no further backend request. The server writes the confirmation question, the result of a change and the list of open times from the tool results. | The backend request that only wrote a sentence took 3.3 seconds on average. | GPT-Live words each result. The backend model no longer writes the sentence. |
+| Every backend request contains the tools of all tasks. The backend model names the task and calls the tools in one response. | In the calls of 15 December, 11 of 55 backend requests only chose a task. | The PRD asks for only the tools of the current task. Each request has about 2,400 to 4,500 input tokens. |
 | The server checks the confirmation in code. The server stores a change. The server runs the change after GPT-Live has read the details and the caller has agreed. | A prompt alone cannot guarantee the confirmation. | Each booking needs one more turn. The server accepts only a clear agreement word, such as "yes". After a reply such as "okay", the receptionist asks one more time. |
 | The server checks the identity of the caller in code. `find_patient` needs the full name and the exact date of birth, and returns the same error whichever is wrong. The server refuses a patient ID or an appointment ID that was not verified in the current call. | A person who knows only the name of a patient cannot cancel or move the appointment of the patient. | Each call about a patient record needs one more question. |
 | The page mutes the reply when the caller speaks over the reply. The server then tells GPT-Live to stop and to answer every open question. | GPT-Live can continue to speak for a short time after an interruption. | The page detects speech by volume, so a loud noise can also mute a reply. |
@@ -42,25 +44,27 @@ I wrote the sample tools and the sample data in `sectors/`. The file `sectors/de
 
 ## Measured latency
 
-Time from the caller's last word to the start of the answer, in real calls on 14 and 15 December 2026:
+Time from the caller's last word to the start of the answer, in real calls:
 
-| Path | Time | Turns measured |
+| Path | 14 and 15 December 2026 | 19 December 2026 |
 |---|---|---|
-| GPT-Live answers alone, my own voice | 0.7 s | 2 |
-| GPT-Live answers alone, scripted audio | 1.2 to 1.5 s | about 26 |
-| Read tool | 6.2 to 8.4 s | 4 |
-| Write, until GPT-Live reads the details | 9.0 s | 1 |
-| Write, from the caller's agreement to the confirmation | 4.8 and 6.8 s | 2 |
+| GPT-Live answers alone | 1.2 to 1.5 s | 1.3 to 1.7 s |
+| Read tool | 6.2 to 8.4 s | 2.9, 3.0 and 5.8 s |
+| Write, until GPT-Live reads the details | 9.0 s | 3.3 s |
+| Write, from the caller's agreement to the confirmation | 4.8 and 6.8 s | 3.5 s |
 
-A scripted audio file was the caller in every row, except the first row. Two of the four read tool turns and one write turn are from a call with my own voice.
+The numbers of 19 December are from one booking call with a scripted audio file as the caller. The call had 3 turns without a tool, 3 read tool turns and 2 write turns. The call includes the question for the date of birth and the voice `luciernaga`. With my own voice on 15 December, GPT-Live alone answered after 0.7 s.
+
+Four changes of 19 December shortened the tool turns: the two decisions about backend requests in the table above, one response that calls the patient lookup together with the other lookups, and one OpenAI connection that stays open for the whole call.
 
 ## Known limits
 
-- Some backend requests take 4 to 13 seconds with normal token counts. OpenAI's processing time accounts for the delay. I have not found the cause.
+- One read tool turn of 19 December took 5.8 seconds. The backend model repeated a lookup and then wrote a sentence, so the turn needed 3 backend requests.
+- A prescription refill, a cancellation and a series of therapy visits need 2 backend requests in one turn. I measured these turns only in text tests. The text tests give an estimate of 4 to 5 seconds.
+- On 15 December, some backend requests took 4 to 13 seconds with normal token counts. I have not found the cause. In the call of 19 December, the slowest of 7 backend requests took 2.0 seconds.
 - The receptionist does not react to a long silence.
 - The server does not limit the number of dates of birth that a caller can try in one call.
-- The latency measurements are from before the question for the date of birth and from before the change of the voice.
 
 ## Session transcripts
 
-The folder `transcripts/` contains the transcripts of 12 coding agent sessions. `transcripts/README.md` describes each session.
+The folder `transcripts/` contains the transcripts of 13 coding agent sessions. `transcripts/README.md` describes each session.
