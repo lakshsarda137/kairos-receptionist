@@ -90,12 +90,22 @@ On 19 December 2026, I ran the 10 scripts of `scripted_calls/scripts/` that had 
 
 The table shows the second call of scripts 08 and 10. In the first call of both scripts, the connection to OpenAI failed: OpenAI received almost no caller audio.
 
-After the calls, I changed the code, the sample data and three scripts. The 6 failed scripts have not run again, so no real call has tested these changes:
+After the calls, I changed the code, the sample data and three scripts. I then ran the 6 failed scripts a second time. 3 calls passed and 3 calls failed:
 
-- **04 and 09:** The server does not store a staff message without a name and a phone number. GPT-Live asks for the missing detail. Both scripts now give a phone number and end with a clear yes.
-- **08:** Every backend request contains the emergency rules. GPT-Live must give the 911 instruction without a backend request. The script now expects the 911 instruction in the first reply.
-- **05:** After an interruption and 2.5 seconds of silence, the server tells GPT-Live to invite the caller to continue.
-- **02 and 06:** The sample data now has the patients Marcus Bell and Owen Castillo. The sample data also has two more afternoon times. The times are on a Thursday only when the next open day is a Monday.
+| Script | Second result | What happened |
+|---|---|---|
+| 02 reschedule, then cancel | Fail | The cancellation worked after a clear yes. The sample data had no open time in the week that the receptionist searched. The server therefore stored no new time, and the script could not test the discard. |
+| 04 staff message | Fail | The receptionist asked for the name and the number. The receptionist did not say that emailing X-rays is impossible. The caller's only yes answered an extra question about the number, so the server did not save the message. |
+| 05 interrupt, then stop | Pass | The receptionist stopped and said "Go ahead". |
+| 06 correction and change | Pass | The server discarded the stored booking. The receptionist gave the correct Friday hours. |
+| 08 pain, then trouble breathing | Fail | The first full reply gave the 911 instruction, but GPT-Live sent a backend request first. The answer started 7.8 seconds after the measured end of the caller's speech. Later, the receptionist invited the caller to continue. |
+| 09 angry caller | Pass | The server saved the message with the name, the number and the complaint. |
+
+I then made more changes for scripts 02, 04 and 08. No real call has tested these changes:
+
+- **08:** The server compares the caller's words with a list of emergency words, such as "face is swollen". After a match, the server tells GPT-Live at once to give the 911 instruction, without a backend request. The server sends no "go ahead" invitation in an emergency.
+- **04:** GPT-Live must say first that the receptionist cannot send X-rays or records. The receptionist no longer asks whether the phone number is correct. One yes confirms the message and the number.
+- **02:** The sample data has two more afternoon times, at least one week after the first open day.
 
 A caller audio file cannot wait for the receptionist. Some caller lines therefore start while the receptionist still speaks.
 

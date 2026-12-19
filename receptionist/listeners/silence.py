@@ -21,6 +21,7 @@ The invitation after an interruption
 PRD, Interruptions and corrections 2: the caller speaks over the reply and then stops, because the receptionist was still
 speaking. After INVITATION_SECONDS of silence, the listener tells GPT-Live to invite the caller to continue. The listener sends one
 invitation for each interruption, and sends no invitation when the receptionist has answered or backend work runs.
+The listener also sends no invitation in an emergency, because the caller must hang up and call 911 (scripted call 08 of 2026-12-19).
 
 The messages of the silence steps go to GPT-Live with session.commentary.append: "Information the model should speak aloud, paraphrasing the
 appended text". The steps continue when GPT-Live does not speak, so a silent call always ends.
@@ -34,6 +35,7 @@ from dataclasses import dataclass, field
 from receptionist.events import AUDIO_SPEECH, call_ending
 from receptionist.listeners.call_log import write_record
 from receptionist.listeners.delegation import running_tasks
+from receptionist.listeners.emergency import in_emergency
 
 log = logging.getLogger(__name__)
 
@@ -115,6 +117,8 @@ async def _speak(call, state: _State, text: str) -> None:
 async def _invite(call, state: _State) -> None:
     """Tell GPT-Live to invite the caller to continue after an interruption."""
     state.interrupted = False
+    if in_emergency(call):
+        return
     state.messages += 1
     write_record(call, "silence", action="invitation")
     if call.sideband is None:

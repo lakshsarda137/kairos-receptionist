@@ -19,5 +19,12 @@
   ],
   [
     {"slot_id": "slot-8", "start": "10:00", "end": "11:00", "provider": "Dr. Omar Haddad"}
+  ],
+  [],
+  [
+    {"slot_id": "slot-12", "start": "14:00", "end": "15:00", "provider": "Dr. Lena Park"}
+  ],
+  [
+    {"slot_id": "slot-13", "start": "15:30", "end": "16:30", "provider": "Dr. Omar Haddad"}
   ]
 ]
