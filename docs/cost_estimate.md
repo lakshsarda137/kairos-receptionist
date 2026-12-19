@@ -38,6 +38,8 @@ The full set is 1063.3 seconds, or 17.7 minutes. 17.7 minutes at $0.05 per minut
 
 The command `uv run python scripted_calls/run.py cost` prints the same table from the WAV files.
 
+The script `13_demo` is not a part of the full set. The session time of `13_demo` is 112.9 seconds, which costs $0.09.
+
 ## Assumptions
 
 1. The session runs for the whole audio file and the whole tail. Silence counts as active time.

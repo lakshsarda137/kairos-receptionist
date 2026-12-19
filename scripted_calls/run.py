@@ -12,6 +12,7 @@ Run each command from the project folder.
   uv run python scripted_calls/run.py call NAME --yes
       Runs one real call. Each real call costs money. Without --yes the command prints the
       estimated cost and stops. Start the server first: uv run python -m receptionist.server
+      --record FILE also saves one audio file with the caller and the receptionist (see RECORDER_JS below).
 
 Script file format (one file per script in scripted_calls/scripts/):
   A line that starts with "#" is a header line. The build ignores header lines.
@@ -34,6 +35,7 @@ from __future__ import annotations
 import argparse
 import array
 import asyncio
+import base64
 import json
 import shutil
 import socket
@@ -148,6 +150,58 @@ RESULTS_JS = """(() => {
   return { transcript: text("transcript"), delays: text("delays-box") };
 })()"""
 
+# Records the two voices of the call for the option --record. Chrome runs the script before the code of the page, so no page file changes.
+# The script adds the microphone audio and the reply audio of the call into one recording. The page mutes the reply audio when the
+# caller interrupts the receptionist. The recording has the same silence, so the recording has only the audio that a caller hears.
+RECORDER_JS = """(() => {
+  const recorder = window.callRecorder = { chunks: [], media: null };
+  let context = null;
+  let output = null;
+  function add(stream) {
+    if (!context) {
+      context = new AudioContext();
+      output = context.createMediaStreamDestination();
+      recorder.media = new MediaRecorder(output.stream, { mimeType: "audio/webm;codecs=opus", audioBitsPerSecond: 128000 });
+      recorder.media.ondataavailable = (event) => recorder.chunks.push(event.data);
+      recorder.media.start(1000);
+    }
+    const gain = context.createGain();
+    context.createMediaStreamSource(stream).connect(gain).connect(output);
+    return gain;
+  }
+  const devices = navigator.mediaDevices;
+  const openMicrophone = devices.getUserMedia.bind(devices);
+  devices.getUserMedia = async (constraints) => {
+    const stream = await openMicrophone(constraints);
+    // The page stops the tracks of the stream at the end of the call. The recording uses a copy of the tracks.
+    add(stream.clone());
+    return stream;
+  };
+  const PageConnection = window.RTCPeerConnection;
+  window.RTCPeerConnection = class extends PageConnection {
+    constructor(...options) {
+      super(...options);
+      this.addEventListener("track", (event) => {
+        const gain = add(event.streams[0] || new MediaStream([event.track]));
+        const player = document.getElementById("reply-audio");
+        player.addEventListener("volumechange", () => { gain.gain.value = player.muted ? 0 : 1; });
+      });
+    }
+  };
+  recorder.finish = async () => {
+    if (!recorder.media) return "";
+    if (recorder.media.state !== "inactive") {
+      await new Promise((resolve) => { recorder.media.onstop = resolve; recorder.media.stop(); });
+    }
+    const bytes = new Uint8Array(await new Blob(recorder.chunks).arrayBuffer());
+    let text = "";
+    for (let start = 0; start < bytes.length; start += 32768) {
+      text += String.fromCharCode(...bytes.subarray(start, start + 32768));
+    }
+    return btoa(text);
+  };
+})()"""
+
 
 # ---------------------------------------------------------------------------- scripts and audio
 
@@ -243,7 +297,9 @@ def estimate_cost(session_seconds: float) -> float:
 def find_audio(name: str) -> Path:
     """Accepts a script name such as 01_book_appointment, a WAV file name or a path."""
     candidates = [Path(name), AUDIO_FOLDER / name, AUDIO_FOLDER / f"{name}.wav"]
-    candidates += sorted(AUDIO_FOLDER.glob(f"{name}*.wav"))
+    if not Path(name).is_absolute():
+        # glob() accepts no full path.
+        candidates += sorted(AUDIO_FOLDER.glob(f"{name}*.wav"))
     for candidate in candidates:
         if candidate.is_file() and candidate.suffix.lower() == ".wav":
             return candidate.resolve()
@@ -310,8 +366,10 @@ class DevTools:
 
         return await asyncio.wait_for(wait_for_reply(), timeout)
 
-    async def evaluate(self, expression: str):
-        result = await self.send("Runtime.evaluate", {"expression": expression, "returnByValue": True})
+    async def evaluate(self, expression: str, timeout: float = 10):
+        result = await self.send(
+            "Runtime.evaluate", {"expression": expression, "returnByValue": True, "awaitPromise": True}, timeout
+        )
         if "exceptionDetails" in result:
             raise RuntimeError(f"The page script failed: {result['exceptionDetails'].get('text')}")
         return result["result"].get("value")
@@ -345,7 +403,26 @@ async def check_page(http, url: str) -> None:
                            "uv run python -m receptionist.server") from error
 
 
-async def run_call(wav_path: Path, url: str, tail: float, chrome: str, headless: bool) -> int:
+# The ffmpeg filter for the volume of a recording: short frames (f, g), one target volume for every frame (r) and at most 30 times louder (m).
+RECORDING_FILTER = "dynaudnorm=f=200:g=5:r=0.1:m=30:p=0.7"
+
+
+def save_recording(webm: bytes, output: Path) -> None:
+    """Write the recording. ffmpeg converts the recording to the format of the file name, except for a .webm file.
+
+    The caller audio file is about 10 decibels louder than GPT-Live. RECORDING_FILTER reduced the difference to about 1 decibel in the demo call.
+    """
+    output.parent.mkdir(parents=True, exist_ok=True)
+    if output.suffix == ".webm":
+        output.write_bytes(webm)
+        return
+    with tempfile.TemporaryDirectory() as work:
+        source = Path(work) / "call.webm"
+        source.write_bytes(webm)
+        subprocess.run(["ffmpeg", "-y", "-loglevel", "error", "-i", str(source), "-af", RECORDING_FILTER, str(output)], check=True)
+
+
+async def run_call(wav_path: Path, url: str, tail: float, chrome: str, headless: bool, record: Path | None = None) -> int:
     """Runs one call. Returns 0 when the call started and ended, otherwise 1."""
     import aiohttp
 
@@ -380,6 +457,17 @@ async def run_call(wav_path: Path, url: str, tail: float, chrome: str, headless:
                 raise RuntimeError("Chrome opened no page.")
             page_socket = await http.ws_connect(pages[0]["webSocketDebuggerUrl"], max_msg_size=0)
             devtools = DevTools(page_socket)
+
+            if record is not None:
+                # The recorder must run before the code of the page, so the page loads again.
+                await devtools.send("Page.enable")
+                await devtools.send("Page.addScriptToEvaluateOnNewDocument", {"source": RECORDER_JS})
+                await devtools.send("Page.reload")
+                deadline = time.monotonic() + PAGE_READY_SECONDS
+                while not await devtools.evaluate("Boolean(window.callRecorder)"):
+                    if time.monotonic() > deadline:
+                        raise RuntimeError("The recorder did not start on the page.")
+                    await asyncio.sleep(0.25)
 
             deadline = time.monotonic() + PAGE_READY_SECONDS
             state = await devtools.evaluate(PAGE_STATE_JS)
@@ -422,6 +510,13 @@ async def run_call(wav_path: Path, url: str, tail: float, chrome: str, headless:
             if not call_finished:
                 await end_call(devtools, say_line)
                 call_finished = True
+
+            if record is not None:
+                recording = base64.b64decode(await devtools.evaluate("window.callRecorder.finish()", timeout=30))
+                if not recording:
+                    raise RuntimeError("The page recorded no audio.")
+                save_recording(recording, record)
+                say_line(f"Saved the recording: {record}")
 
             results = await devtools.evaluate(RESULTS_JS)
             print("\nTranscript shown on the page:\n" + (results["transcript"] or "(empty)"))
@@ -510,7 +605,7 @@ def command_cost(tail: float) -> int:
     return 0
 
 
-def command_call(name: str, yes: bool, url: str, tail: float, chrome: str, headless: bool) -> int:
+def command_call(name: str, yes: bool, url: str, tail: float, chrome: str, headless: bool, record: Path | None = None) -> int:
     try:
         wav_path = find_audio(name)
     except FileNotFoundError as error:
@@ -525,11 +620,14 @@ def command_call(name: str, yes: bool, url: str, tail: float, chrome: str, headl
     if not yes:
         print("This is a real call to the OpenAI API and costs money. Run the command again with --yes to start it.")
         return 2
+    if record is not None and record.suffix != ".webm" and shutil.which("ffmpeg") is None:
+        print("ffmpeg was not found. Install ffmpeg, or give --record a file name that ends with .webm.")
+        return 1
     if not Path(chrome).is_file():
         print(f"Chrome was not found at {chrome}. Pass the path with --chrome.")
         return 1
     try:
-        return asyncio.run(run_call(wav_path, url, tail, chrome, headless))
+        return asyncio.run(run_call(wav_path, url, tail, chrome, headless, record))
     except KeyboardInterrupt:
         return 1
 
@@ -553,6 +651,8 @@ def main(argv: list[str] | None = None) -> int:
                       help=f"seconds after the audio before End call (default {DEFAULT_TAIL_SECONDS:.0f})")
     call.add_argument("--chrome", default=DEFAULT_CHROME, help="path of the Chrome program")
     call.add_argument("--headless", action="store_true", help="run Chrome without a window")
+    call.add_argument("--record", type=Path, metavar="FILE",
+                      help="save the caller and the receptionist in one audio file, such as call.mp3")
 
     arguments = parser.parse_args(argv)
     if arguments.command == "build":
@@ -560,7 +660,7 @@ def main(argv: list[str] | None = None) -> int:
     if arguments.command == "cost":
         return command_cost(arguments.tail)
     return command_call(arguments.name, arguments.yes, arguments.url, arguments.tail,
-                        arguments.chrome, arguments.headless)
+                        arguments.chrome, arguments.headless, arguments.record)
 
 
 if __name__ == "__main__":

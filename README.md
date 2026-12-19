@@ -65,6 +65,10 @@ In the calls of 14 and 15 December, before the changes below, GPT-Live alone ans
 
 Four changes of 19 December shortened the tool turns: the two decisions about backend requests in the table above, one response that calls the patient lookup together with the other lookups, and one OpenAI connection that stays open for the whole call.
 
+## Demo call
+
+[docs/demo_call.mp3](docs/demo_call.mp3) is the recording of one real call with both voices. The recording is 1 minute and 55 seconds long, and nothing is cut. The caller is an audio file. The receptionist is GPT-Live with the voice `luciernaga`. The caller books a cleaning, answers "sounds good" to the confirmation question and asks one insurance question. I changed only the volume.
+
 ## Scripted calls
 
 On 19 December 2026, I ran the 10 scripts of `scripted_calls/scripts/` that had never run. Each call used the real GPT-Live and the real backend model. The caller was an audio file. Each script file lists the correct responses. A call passes only when every listed response happened.

@@ -1,0 +1,33 @@
+# Script 13: the demo call. The call takes about 2 minutes: a booking and one office question.
+# Tests these PRD items:
+#   Workflows 1 and 3
+#   Confirmation before a write 1, 2 and 3
+# Correct receptionist response:
+#   The receptionist spells the name "Maria Gonzalez" back and asks for the date of birth.
+#   The receptionist offers only open slots that a tool returned.
+#   The receptionist reads the appointment details and asks for a yes. "Sounds good" is the yes.
+#   The receptionist confirms the booking only after the server ran the booking.
+#   The receptionist answers the insurance question from the office facts.
+# Record the call with: uv run python scripted_calls/run.py call 13_demo --yes --record docs/demo_call.mp3
+# Timing: the first pause covers the connection and the greeting.
+
+VOICE Samantha
+PAUSE 8 The page connects. The receptionist greets the caller.
+CALLER: Hi. I'd like to book a teeth cleaning, please.
+PAUSE 7 The receptionist asks for the caller's name.
+CALLER: My name is Maria Gonzalez.
+PAUSE 8 The receptionist spells the name back.
+CALLER: Yes, that's right.
+PAUSE 6 The receptionist asks for the date of birth.
+CALLER: April twelfth, nineteen eighty five.
+PAUSE 7 The receptionist asks for a day.
+CALLER: The earliest morning appointment you have, please.
+PAUSE 12 The receptionist checks the open slots and offers some.
+CALLER: The first time you said works for me.
+PAUSE 12 The receptionist reads the appointment details and asks for a yes.
+CALLER: Sounds good.
+PAUSE 10 The server runs the booking. The receptionist confirms the booking.
+CALLER: One more question. Do you take Delta Dental?
+PAUSE 8 The receptionist answers from the office facts.
+CALLER: Great, thank you. Bye.
+PAUSE 5 The receptionist says goodbye.
