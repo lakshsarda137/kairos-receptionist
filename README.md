@@ -101,4 +101,4 @@ A caller audio file cannot wait for the receptionist. Some caller lines therefor
 
 ## Session transcripts
 
-The folder `transcripts/` contains the transcripts of 13 coding agent sessions. `transcripts/README.md` describes each session.
+The folder `transcripts/` contains the transcripts of 14 coding agent sessions. `transcripts/README.md` describes each session.
