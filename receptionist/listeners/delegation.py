@@ -82,7 +82,7 @@ from typing import Awaitable, Sequence
 
 from receptionist import workflows
 from receptionist.backend import BackendClient, BackendResult, Message, ToolCall, ToolResult, create_backend_client
-from receptionist.direct_results import direct_text
+from receptionist.direct_results import change_details, confirmation_text, direct_text, status_text
 from receptionist.listeners import delays
 from receptionist.listeners.call_log import write_record
 from receptionist.listeners.transcript import read_transcript
@@ -96,6 +96,7 @@ from receptionist.pending_writes import (
     PendingWrite,
     PendingWrites,
     confirmation_request,
+    next_change_result,
     same_details,
     waiting_result,
 )
@@ -109,6 +110,9 @@ DELEGATION_CREATED = "session.delegation.created"
 
 # The argument that each tool has in the first request of a call. The value is a workflow name. No adapter tool may have the argument.
 TASK_ARGUMENT = "task"
+
+# A reply to the confirmation question with at most this many words, such as "yes, please book it", asks for no further change.
+MAX_PLAIN_YES_WORDS = 5
 
 # The most backend requests for one delegation after the first request. The runner stops a delegation
 # after MAX_BACKEND_ROUNDS requests, even when the backend model still requests tool calls.
@@ -146,10 +150,17 @@ FILLED_IN_ID = "Leave out the ID. The server fills in the ID from the result of 
 
 # The last instruction of each later request. The sentences about the results are only in a prompt with earlier results.
 STEP_NOTE = """How to answer the caller's latest words:
-{results_note}- When the caller has chosen what to book, change, cancel or send, call the tool for the change now. The tool changes nothing yet. The server then asks the caller for a yes, so never ask for the yes yourself.
+{results_note}- When the caller asks for several changes, call the tool for each change in the same response. The server asks for each yes.
+- An open time that the receptionist offered is not an appointment. When the caller accepts, takes or keeps an offered time, call the tool that books the time.
+- When the caller has chosen what to book, change, cancel or send, call the tool for the change now. The tool changes nothing yet. The server then asks the caller for a yes, so never ask for the yes yourself.
 - When the caller asks for something outside the task, call the tool for the new request. Every office tool is available.
 - Call save_staff_summary only when the caller asks for the staff, or agrees to a message for the staff.
 - When no tool can do the request, say so in one short sentence, and offer to give the staff a message."""
+
+# The instruction after the conversation of each later request. Without the instruction, the backend model often called only one tool
+# for a sentence with two changes, such as "cancel the one on Monday and keep the Tuesday one" (call of 2026-12-19 12:44).
+LATER_INSTRUCTION = """Read the caller's latest words again and count the requests in the words. Answer with one tool call for each request, all in one response.
+Example: the caller says "cancel my old appointment and keep the new time". The response has two tool calls: the cancellation of the old appointment, and the booking of the new time, when the new time is not booked yet."""
 
 RESULTS_NOTE = (
     "- The conversation is already past some steps of the task. The results above complete each step that needs the results. "
@@ -159,6 +170,11 @@ RESULTS_NOTE = (
 EARLIER_RESULTS_NOTE = (
     "Tool results of earlier requests in this call, oldest first. Use these results as known facts. "
     "A later booking can take an open time; the server checks the time again.\n{results}"
+)
+
+NEXT_CHANGES_NOTE = (
+    "The caller also asked for these changes, which are not made: {changes}. After each change, the server asks the caller for a yes "
+    "to the next change. When no write waits for a yes, call the tool for the next change now."
 )
 
 # The longest text of the earlier tool results in one prompt. Older results are left out first.
@@ -236,6 +252,12 @@ class _CallState:
     # The delegations whose write call got STORE or WAIT, with the stored write. The result of each such
     # delegation is a confirmation question. send_result() saves the reading mark before the server sends the question.
     asking_for_yes: dict[str, PendingWrite] = field(default_factory=dict)
+    # The further changes of a request with several changes: the tool name and the arguments, in the order of the request.
+    next_changes: list[tuple[str, dict]] = field(default_factory=list)
+    # True while the runner handles a response that repeats the stored write: the caller answered the confirmation question.
+    answers_question: bool = False
+    # The text of each change that was made in the call.
+    changes_made: list[str] = field(default_factory=list)
 
 
 def _state(call) -> _CallState:
@@ -429,6 +451,9 @@ def _workflow_prompt(selected: SelectedWorkflow, state: _CallState) -> str:
     if stored is not None:
         arguments = json.dumps(stored.arguments, sort_keys=True)
         parts.append(PENDING_NOTE.format(tool=stored.tool_name, arguments=arguments))
+    if state.next_changes:
+        changes = "; ".join(f"{name} with the arguments {json.dumps(arguments, sort_keys=True)}" for name, arguments in state.next_changes)
+        parts.append(NEXT_CHANGES_NOTE.format(changes=changes))
     return "\n\n".join(parts)
 
 
@@ -468,13 +493,28 @@ def _record_discard(call, delegation_id: str, discarded, reason: str) -> None:
     )
 
 
-def _change_workflow(call, state: _CallState, delegation_id: str, number: int, name: str) -> None:
-    """Set the current workflow. A change from another workflow discards the stored write and cancels older delegations."""
+def _repeats_the_stored_write(state: _CallState, tool_calls: Sequence[ToolCall]) -> bool:
+    stored = state.pending.current
+    return stored is not None and any(
+        tool_call.name == stored.tool_name and same_details(tool_call.arguments, stored.arguments) for tool_call in tool_calls
+    )
+
+
+def _change_workflow(call, state: _CallState, delegation_id: str, number: int, name: str, tool_calls: Sequence[ToolCall]) -> None:
+    """Set the current workflow. A change from another workflow discards the stored write and cancels older delegations.
+
+    A tool call that repeats the stored write is the answer to the confirmation question, so the stored write stays.
+    """
     previous = state.workflow
     state.workflow = name
     write_record(call, "delegation_workflow", delegation_id=delegation_id, workflow=name, previous=previous)
-    if previous is None:
+    if previous is None or _repeats_the_stored_write(state, tool_calls):
         return
+    if any(tool_call.name in _all_tools() and _all_tools().get(tool_call.name).is_write for tool_call in tool_calls):
+        # The caller asks for another change. state.pending.check() replaces the stored write, and the runner keeps the stored write as the next change.
+        _cancel_older(call, state, delegation_id, number)
+        return
+    state.next_changes.clear()
     discarded = state.pending.discard()
     if discarded is not None:
         _record_discard(call, delegation_id, discarded, reason="the caller changed the request")
@@ -506,14 +546,26 @@ async def _run_tool_call(
     check = None
     if tool.is_write:
         if not write_allowed:
-            return _error_result(
-                tool_call, "one_write_at_a_time",
-                f"The server did not run {name}. The caller confirms one change at a time. Ask about the first change first.",
-            )
+            words = next((entry["text"] for entry in reversed(read_transcript(call)) if entry["speaker"] == "caller"), "")
+            if state.answers_question and len(words.split()) <= MAX_PLAIN_YES_WORDS:
+                # The caller only said yes. The backend model invented the further change.
+                return _error_result(tool_call, "not_requested", f"The server did not run {name}. The caller only answered the question about the other change.")
+            if not any(name == other and same_details(arguments, details) for other, details in state.next_changes):
+                state.next_changes.append((name, dict(arguments)))
+                write_record(call, "delegation_write", action="next", delegation_id=delegation_id, tool=name, arguments=dict(arguments))
+            return ToolResult(call_id=tool_call.call_id, output=next_change_result(name, arguments))
         check = state.pending.check(name, arguments, delegation_id, read_transcript(call))
         if check.replaced is not None:
-            _record_discard(call, delegation_id, check.replaced, reason="the details changed")
+            other_change = check.replaced.tool_name != name
+            _record_discard(
+                call, delegation_id, check.replaced, reason="the server asks about the change later" if other_change else "the details changed"
+            )
+            if other_change:
+                # The caller did not take back the stored change. The server asks for a new yes after the new change.
+                state.next_changes.append((check.replaced.tool_name, dict(check.replaced.arguments)))
             _cancel_older(call, state, delegation_id, number)
+        # A change that the server asks about now is no further change.
+        state.next_changes = [item for item in state.next_changes if not (item[0] == name and same_details(item[1], arguments))]
         if check.action in (STORE, WAIT):
             state.asking_for_yes[delegation_id] = check.write
         if check.action == STORE:
@@ -553,12 +605,15 @@ async def run_tool_calls(
 
     When a tool call needs a patient ID and has no patient ID, the patient lookups of the response run first.
     The other tool calls then get the ID of the one patient that the lookups found.
-    The runner checks the confirmation only for the first write call of one response.
-    Each later write call of the same response gets an error result, so one stored write cannot replace another.
+    The runner checks the confirmation for one write call of one response: the call that repeats the stored write, or the first write call.
+    The server keeps each other write call in state.next_changes and asks about the next change after the first change is made.
     """
     tool_calls = list(tool_calls)
     records = [tools.get(tool_call.name) if tool_call.name in tools else None for tool_call in tool_calls]
     writes = [index for index, tool in enumerate(records) if tool is not None and tool.is_write]
+    # sort() keeps the order of equal items, so the first write call stays first when no call repeats the stored write.
+    writes.sort(key=lambda index: not _repeats_the_stored_write(state, [tool_calls[index]]))
+    state.answers_question = _repeats_the_stored_write(state, tool_calls)
     results: dict[int, ToolResult] = {}
 
     async def run(indexes: Sequence[int]) -> None:
@@ -581,6 +636,52 @@ async def run_tool_calls(
     return tool_calls, [results[index] for index in range(len(tool_calls))]
 
 
+# ---------------------------------------------------------------- after a change
+
+
+async def _after_changes(
+    call, state: _CallState, delegation_id: str, tool_calls: Sequence[ToolCall], tool_results: Sequence[ToolResult],
+    earlier: Sequence[dict], tools: ToolSet,
+) -> str:
+    """Return the text after a change: the changes of the call, the appointments now, and the question about the next change.
+
+    Return an empty text when no change was made.
+    """
+    made = [
+        tool_call for tool_call, tool_result in zip(tool_calls, tool_results)
+        if tools.get(tool_call.name).is_write and isinstance(tool_result.output, dict) and tool_result.output.get("ok") is True
+    ]
+    if not made:
+        return ""
+    for tool_call in made:
+        details = change_details(tool_call.name, tool_call.arguments, earlier)
+        state.changes_made.append(details or f"Change: {tool_call.name.replace('_', ' ')}.")
+    # The lookup of each patient runs again, so GPT-Live and the backend model get the appointments after the change.
+    lookups = []
+    for entry in state.tool_history:
+        if entry["tool"] in tools and tools.get(entry["tool"]).verifies_identity and not tools.get(entry["tool"]).is_write:
+            if isinstance(entry["result"], dict) and entry["result"].get("ok") is True and entry["arguments"] not in lookups:
+                lookups.append(entry["arguments"])
+                start = time.perf_counter()
+                entry["result"] = await tools.call(entry["tool"], entry["arguments"])
+                write_record(
+                    call, "delegation_tool", delegation_id=delegation_id, tool=entry["tool"], access=READ,
+                    duration_ms=round((time.perf_counter() - start) * 1000.0, 1), is_error=False,
+                )
+    fresh = [entry["result"] for entry in state.tool_history if entry["arguments"] in lookups and tools.get(entry["tool"]).verifies_identity]
+    text = status_text(state.changes_made, fresh)
+    if state.next_changes and state.pending.current is None:
+        name, arguments = state.next_changes.pop(0)
+        check = state.pending.check(name, arguments, delegation_id, read_transcript(call))
+        state.asking_for_yes[delegation_id] = check.write
+        write_record(call, "delegation_write", action="stored", delegation_id=delegation_id, tool=name, arguments=dict(arguments))
+        output = confirmation_request(name, arguments)
+        question = confirmation_text(output, state.tool_history)
+        state.tool_history.append({"tool": name, "arguments": dict(arguments), "result": output})
+        text += " The next change of the caller: " + (question or f"Ask the caller to say yes to this change: {name.replace('_', ' ')}.")
+    return text
+
+
 # ---------------------------------------------------------------- one delegation
 
 
@@ -595,7 +696,7 @@ async def _answer(call, state: _CallState, delegation_id: str, number: int) -> s
     all_tools = _all_tools()
     if state.workflow in workflow_set:
         selected = workflow_set.select(state.workflow)
-        result = await _request(call, delegation_id, selected.name, client.respond(_workflow_prompt(selected, state), conversation, all_tools))
+        result = await _request(call, delegation_id, selected.name, client.respond(_workflow_prompt(selected, state), conversation, all_tools, LATER_INSTRUCTION))
     else:
         result = await _request(call, delegation_id, "first", client.respond(_first_prompt(), conversation, _first_tools(), FIRST_INSTRUCTION))
     for _ in range(MAX_BACKEND_ROUNDS):
@@ -605,7 +706,7 @@ async def _answer(call, state: _CallState, delegation_id: str, number: int) -> s
             # (PRD, Requests outside the workflows 3).
             return result.text
         if name != state.workflow:
-            _change_workflow(call, state, delegation_id, number, name)
+            _change_workflow(call, state, delegation_id, number, name, _without_task(result.tool_calls))
             # A follow-up request of this response gets the prompt of the new workflow.
             result = dataclasses.replace(result, prompt=_workflow_prompt(workflow_set.select(name), state), tools=all_tools)
         selected = workflow_set.select(name)
@@ -621,7 +722,7 @@ async def _answer(call, state: _CallState, delegation_id: str, number: int) -> s
                 call, "delegation_direct_result", delegation_id=delegation_id, workflow=selected.name,
                 tools=[tool_call.name for tool_call in tool_calls],
             )
-            return direct
+            return f"{direct} {await _after_changes(call, state, delegation_id, tool_calls, tool_results, earlier, all_tools)}".strip()
         request = client.send_tool_results(result, backend_results)
         result = await _request(call, delegation_id, selected.name, request)
     write_record(call, "delegation_error", delegation_id=delegation_id, error=f"more than {MAX_BACKEND_ROUNDS} backend rounds")

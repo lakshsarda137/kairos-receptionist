@@ -62,6 +62,8 @@ WAIT = "wait"
 # The error codes of the results for the backend model.
 CONFIRMATION_REQUIRED = "confirmation_required"
 CONFIRMATION_STILL_REQUIRED = "confirmation_still_required"
+# The caller asked for several changes. The server asks for the yes to this change after the change before.
+CHANGE_WAITS_FOR_TURN = "change_waits_for_turn"
 
 CALLER = "caller"
 RECEPTIONIST = "receptionist"
@@ -242,6 +244,19 @@ def confirmation_request(tool_name: str, arguments: Mapping[str, Any]) -> dict[s
             f"The server stored the {tool_name} request and did not run {tool_name}. "
             "Repeat the details to the caller and ask the caller to say yes. "
             f"After the caller says yes, call {tool_name} again with the same arguments."
+        ),
+    }
+
+
+def next_change_result(tool_name: str, arguments: Mapping[str, Any]) -> dict[str, Any]:
+    """Return the tool result for a further change that the caller asked for together with another change."""
+    return {
+        "ok": False,
+        "error_code": CHANGE_WAITS_FOR_TURN,
+        "stored_write": {"tool": tool_name, "arguments": dict(arguments)},
+        "error": (
+            f"The server keeps the {tool_name} request and did not run {tool_name}. "
+            "The server asks the caller for a yes to this change after the change before is made."
         ),
     }
 

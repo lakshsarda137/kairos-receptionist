@@ -546,7 +546,7 @@ def test_the_patient_id_is_optional_only_in_the_first_request():
     assert "patient_id" in delegation._all_tools().get("book_appointment").parameters["required"]
 
 
-async def test_only_the_first_request_has_the_last_instruction(backend):
+async def test_the_first_request_and_a_later_request_have_different_last_instructions(backend):
     call = make_call()
     await start(call)
     await first_booking_request(call, backend)
@@ -554,7 +554,7 @@ async def test_only_the_first_request_has_the_last_instruction(backend):
     await feed(call, receptionist(READING), caller("Hmm."), delegation_created("item_2"))
     await settle(call)
     instructions = [request["last_instruction"] for request in backend.requests if request["kind"] == "respond"]
-    assert instructions == [delegation.FIRST_INSTRUCTION, ""]
+    assert instructions == [delegation.FIRST_INSTRUCTION, delegation.LATER_INSTRUCTION]
 
 
 async def test_a_later_delegation_skips_the_selection_step(backend):
@@ -720,8 +720,8 @@ async def test_two_write_calls_in_one_response_store_only_the_first(backend, mon
 
     assert ran == []
     assert delegation.pending_write(call).tool_name == "first_write"
-    codes = [result.output["error_code"] for result in backend.requests[1]["results"]]
-    assert codes == [CONFIRMATION_REQUIRED, "one_write_at_a_time"]
+    codes = [entry["result"]["error_code"] for entry in delegation._state(call).tool_history]
+    assert codes == [CONFIRMATION_REQUIRED, "change_waits_for_turn"]
 
 
 # ---------------------------------------------------------------- the result for GPT-Live

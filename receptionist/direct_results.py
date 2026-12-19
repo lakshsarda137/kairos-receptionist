@@ -11,6 +11,8 @@ direct_text() returns None when the backend model must continue. The cases are:
 3. Every lookup repeats an earlier lookup of the call. The results have nothing new, so another step must follow.
 4. A stored change has an ID that no tool result of the call explains. The server cannot read the detail to the caller.
 
+After a change, the delegation runner adds status_text(): every change of the call and the appointments that the patient has now.
+
 The confirmation check stays in receptionist/pending_writes.py. direct_text() only writes the question.
 """
 
@@ -19,7 +21,7 @@ from __future__ import annotations
 from typing import Any, Mapping, Sequence
 
 from receptionist.backend import ToolCall, ToolResult
-from receptionist.pending_writes import CONFIRMATION_REQUIRED, CONFIRMATION_STILL_REQUIRED, same_details
+from receptionist.pending_writes import CHANGE_WAITS_FOR_TURN, CONFIRMATION_REQUIRED, CONFIRMATION_STILL_REQUIRED, same_details
 from receptionist.tool_text import result_text, spoken_value, without_contact_details
 from receptionist.tools import ToolSet
 
@@ -34,6 +36,14 @@ UNCLEAR_REPLY_TEXT = (
     "Otherwise read the details again, and ask the caller to say yes. {details}"
 )
 NO_REPLY_TEXT = "The office system has not made the change, because the caller has not said yes. Ask the caller to say yes to the details. {details}"
+NEXT_CHANGE_TEXT = (
+    "The caller also asked for another change. The other change is not made. The office system asks about the other change after the yes "
+    "to the first change. {details}"
+)
+STATUS_TEXT = (
+    "Every change that was made in this call: {changes} Nothing else was booked, moved, cancelled or sent in this call.{appointments} "
+    "Never say that another change was made or that another appointment exists."
+)
 DONE_TEXT = "The change is made. Tell the caller the result in one short sentence."
 
 
@@ -106,15 +116,34 @@ def _repeats(tool_call: ToolCall, history: Sequence[Mapping[str, Any]]) -> bool:
     )
 
 
-def _confirmation_text(output: Mapping[str, Any], history: Sequence[Mapping[str, Any]]) -> str | None:
+def confirmation_text(output: Mapping[str, Any], history: Sequence[Mapping[str, Any]]) -> str | None:
     stored = output["stored_write"]
     details = change_details(stored["tool"], stored["arguments"], history)
     if details is None:
         return None
+    if output["error_code"] == CHANGE_WAITS_FOR_TURN:
+        return NEXT_CHANGE_TEXT.format(details=details)
     if output["error_code"] == CONFIRMATION_REQUIRED:
         return QUESTION_TEXT.format(details=details)
     reply = output.get("caller_reply")
     return NO_REPLY_TEXT.format(details=details) if reply is None else UNCLEAR_REPLY_TEXT.format(reply=reply, details=details)
+
+
+def status_text(changes: Sequence[str], lookups: Sequence[Any]) -> str:
+    """Return the changes of the call and the appointments that each patient has now.
+
+    changes has one text from change_details() for each change that was made. lookups has the new result of each patient lookup.
+    Without the status, GPT-Live told a caller about an appointment that did not exist (call of 2026-12-19 12:44).
+    """
+    appointments = ""
+    for output in lookups:
+        for patient in output.get("patients", []) if isinstance(output, Mapping) and output.get("ok") is True else []:
+            booked = [
+                ", ".join(spoken_value(item[key]) for key in ("start", "provider", "reason") if item.get(key))
+                for item in patient.get("appointments", [])
+            ]
+            appointments += f" All booked appointments of {patient.get('name')} now: {'; '.join(booked) or 'none'}."
+    return STATUS_TEXT.format(changes=" ".join(changes), appointments=appointments)
 
 
 def direct_text(
@@ -138,9 +167,11 @@ def direct_text(
     for tool_call, tool_result in pairs:
         output = tool_result.output
         if isinstance(output, dict) and output.get("ok") is False:
-            if output.get("error_code") not in (CONFIRMATION_REQUIRED, CONFIRMATION_STILL_REQUIRED):
+            if output.get("error_code") == "not_requested":
+                continue
+            if output.get("error_code") not in (CONFIRMATION_REQUIRED, CONFIRMATION_STILL_REQUIRED, CHANGE_WAITS_FOR_TURN):
                 return None
-            text = _confirmation_text(output, history)
+            text = confirmation_text(output, history)
             if text is None:
                 return None
             texts.append(text)
@@ -156,5 +187,5 @@ def _question_of(pairs: Sequence[tuple[ToolCall, ToolResult]], earlier: Sequence
         return None
     output = pairs[0][1].output
     if isinstance(output, dict) and output.get("error_code") in (CONFIRMATION_REQUIRED, CONFIRMATION_STILL_REQUIRED):
-        return _confirmation_text(output, earlier)
+        return confirmation_text(output, earlier)
     return None

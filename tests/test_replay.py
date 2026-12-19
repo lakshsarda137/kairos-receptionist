@@ -42,8 +42,17 @@ TOOLS_NOT_RUN_NOW = {
 }
 
 
+# After a change, the server now looks up the patient again and tells GPT-Live the real appointments. The saved call has no such lookup.
+PATIENT_LOOKUP_AFTER_A_CHANGE = {"item_EwixtRnfDTwEzTmIqS0Kf": ["cancel_appointment"]}
+
+
 def expected_problems(report) -> list[str]:
     return [
+        f"Delegation {item.delegation_id}: the saved call ran the tools {PATIENT_LOOKUP_AFTER_A_CHANGE[item.delegation_id]}. "
+        f"The replay ran the tools {PATIENT_LOOKUP_AFTER_A_CHANGE[item.delegation_id] + ['find_patient']}."
+        for item in report.delegations
+        if item.delegation_id in PATIENT_LOOKUP_AFTER_A_CHANGE
+    ] + [
         f"Delegation {item.delegation_id}: the saved call ran the tools {TOOLS_NOT_RUN_NOW[item.delegation_id]}. The replay ran the tools []."
         for item in report.delegations
         if item.delegation_id in TOOLS_NOT_RUN_NOW
