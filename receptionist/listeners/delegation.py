@@ -44,6 +44,8 @@ Steps for one delegation
    backend model often started the steps of the workflow again after the caller had picked a time.
    A change of the workflow is a changed request: the runner discards the stored
    write, cancels the older running delegations of the call and continues with the new workflow.
+   The runner never cancels a delegation whose write has started. The delegation finishes and sends the result of
+   the write to GPT-Live, because the caller must hear that the change was made.
 5. The runner runs every tool call of one backend response at the same time with asyncio.gather()
    (PRD, Latency requirement 5). The runner refuses each patient ID and each appointment ID that was not
    verified in the current call (receptionist/verified_ids.py). Before a write tool runs, the runner checks the confirmation with
@@ -232,6 +234,8 @@ def _backend() -> BackendClient:
 class _Running:
     number: int
     task: asyncio.Task
+    # True from the start of a confirmed write to the end of the delegation. A newer request then does not cancel the delegation.
+    write_started: bool = False
 
 
 @dataclass
@@ -479,9 +483,17 @@ async def _request(call, delegation_id: str, step: str, request: Awaitable[Backe
 
 
 def _cancel_older(call, state: _CallState, delegation_id: str, number: int) -> None:
-    """Cancel each running delegation of the call that started before delegation number `number`."""
+    """Cancel each running delegation of the call that started before delegation number `number`.
+
+    A delegation whose write has started is not cancelled. A cancelled task stops an async tool in the middle of the write.
+    A plain tool runs in a thread and finishes the write, but GPT-Live and the call log would not get the result.
+    """
     for other_id, running in list(state.running.items()):
         if running.number < number and not running.task.done():
+            if running.write_started:
+                write_record(call, "delegation_kept", delegation_id=other_id, newer_delegation_id=delegation_id)
+                log.info("Call %s: delegation %s did not cancel delegation %s, because a write has started", call.session_id, delegation_id, other_id)
+                continue
             running.task.cancel()
             log.info("Call %s: delegation %s cancelled delegation %s", call.session_id, delegation_id, other_id)
 
@@ -576,6 +588,9 @@ async def _run_tool_call(
             return ToolResult(call_id=tool_call.call_id, output=waiting_result(name, arguments, check.caller_reply))
         # RUN: the write runs with the arguments that the receptionist read to the caller.
         arguments = check.write.arguments
+        # No await is between the check and the mark, so no other delegation can cancel this delegation in between.
+        if delegation_id in state.running:
+            state.running[delegation_id].write_started = True
 
     start = time.perf_counter()
     try:

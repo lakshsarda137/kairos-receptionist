@@ -511,6 +511,74 @@ async def test_a_changed_request_discards_the_stored_write_and_cancels_running_b
     assert [record["delegation_id"] for record in records if record["record"] == "delegation_cancelled"] == ["item_2"]
 
 
+class SlowWrite:
+    """The real book_appointment tool with a wait before the booking. release() ends the wait."""
+
+    def __init__(self, monkeypatch, is_async):
+        self.started = threading.Event()
+        self._released = threading.Event()
+        loaded = delegation.workflow_set
+        tools = {tool.name: tool for selected in loaded for tool in selected.tools}
+        book = tools["book_appointment"].function
+
+        def plain_function(**arguments):
+            self.started.set()
+            assert self._released.wait(timeout=5)
+            return book(**arguments)
+
+        async def async_function(**arguments):
+            self.started.set()
+            while not self._released.is_set():
+                await asyncio.sleep(0.01)
+            return book(**arguments)
+
+        tools["book_appointment"] = dataclasses.replace(
+            tools["book_appointment"], function=async_function if is_async else plain_function
+        )
+        slow = [
+            Workflow(name=selected.name, prompt=selected.prompt, tool_names=tuple(selected.tools.names()), source=Path(f"{selected.name}.toml"))
+            for selected in loaded
+        ]
+        monkeypatch.setattr(delegation, "workflow_set", WorkflowSet(slow, ToolSet(tools.values())))
+
+    def release(self):
+        self._released.set()
+
+
+@pytest.mark.parametrize("is_async", [False, True], ids=["plain tool", "async tool"])
+async def test_a_newer_request_does_not_cancel_a_write_that_has_started(backend, monkeypatch, is_async):
+    """The caller says yes, the booking starts, and the caller asks another question before the booking is finished."""
+    slow_write = SlowWrite(monkeypatch, is_async)
+    call = make_call()
+    await start(call)
+    await first_booking_request(call, backend)
+    backend.add(calls(("book_appointment", BOOKING)))
+    await feed(call, receptionist(READING), caller("Yes, please."), delegation_created("item_2"))
+    await wait_until(slow_write.started.is_set)
+    [writing] = delegation.running_tasks(call)
+
+    try:
+        backend.add(task_calls("office_questions", ("get_office_info", {"topic": "hours"})))
+        await feed(call, receptionist("One moment."), caller("And when are you open?"), delegation_created("item_3"))
+        # The newer request gets an answer while the booking still runs.
+        await wait_until(lambda: call.sideband.results_for("item_3"))
+    finally:
+        slow_write.release()
+    await settle(call)
+
+    assert not writing.cancelled()
+    assert not slot_is_open(FIRST_SLOT)
+    # GPT-Live gets the result of the booking, and the call log has the booking.
+    [result] = [message["content"] for message in call.sideband.results_for("item_2")]
+    assert "book" in result.lower()
+    records = read_records(call_log.log_path(call))
+    assert [r["delegation_id"] for r in records if r["record"] == "delegation_write" and r["action"] == "ran"] == ["item_2"]
+    assert [r for r in records if r["record"] == "delegation_cancelled"] == []
+    assert [(r["delegation_id"], r["newer_delegation_id"]) for r in records if r["record"] == "delegation_kept"] == [("item_2", "item_3")]
+    [booked] = [entry for entry in delegation._state(call).tool_history if entry["tool"] == "book_appointment" and entry["result"].get("ok")]
+    assert booked["arguments"] == BOOKING
+
+
 # ---------------------------------------------------------------- workflow selection and the backend request
 
 
