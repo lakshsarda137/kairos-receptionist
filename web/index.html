@@ -23,7 +23,7 @@
     </div>
     <div class="levels">
       <div class="level">
-        <span class="level-name">Your microphone</span>
+        <span class="level-name" id="mic-name">Your microphone</span>
         <span class="bar"><span class="fill fill-mic" id="mic-bar"></span></span>
       </div>
       <div class="level">
@@ -31,7 +31,14 @@
         <span class="bar"><span class="fill fill-reply" id="reply-bar"></span></span>
       </div>
     </div>
-    <p class="muted-note" id="muted-note" hidden>Reply audio muted while you speak over the receptionist.</p>
+    <p class="muted-note" id="muted-note" hidden>Reply audio muted, because you interrupted the receptionist.</p>
+    <button type="button" class="mode" id="mode" role="switch" aria-checked="false" aria-label="Type in place of speech" data-mode="speak">
+      <span>I speak</span><span>I type</span>
+    </button>
+    <form class="typed" id="typed-form" hidden>
+      <label for="typed-text">Your message</label>
+      <input type="text" id="typed-text" maxlength="500" autocomplete="off" enterkeyhint="send" placeholder="Type a message and press Enter" disabled>
+    </form>
     <div class="controls">
       <button type="button" class="button primary" id="start">Start call</button>
       <button type="button" class="button" id="end" disabled>End call</button>

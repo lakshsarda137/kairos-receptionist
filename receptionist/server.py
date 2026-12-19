@@ -25,7 +25,8 @@ from urllib.parse import urlsplit
 
 from aiohttp import WSMsgType, web
 
-from receptionist.events import PageMessageError, call_listeners, parse_page_message
+from receptionist import typed_text
+from receptionist.events import CALLER_TEXT, PageMessageError, call_listeners, parse_page_message
 from receptionist.listeners import load_listeners
 from receptionist.sector import Sector, current_sector
 from receptionist.session import PROMPTS_FOLDER, build_session_config, create_session
@@ -176,6 +177,9 @@ def create_app(
                     measurement = parse_page_message(message.data)
                 except PageMessageError as error:
                     log.warning("Call %s: page message ignored: %s", call.session_id, error)
+                    continue
+                if measurement["type"] == CALLER_TEXT:
+                    await typed_text.receive(call, measurement)
                     continue
                 await call_listeners(call.listeners, "on_audio_measurement", call, measurement)
         finally:

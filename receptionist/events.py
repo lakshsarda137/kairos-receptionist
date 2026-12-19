@@ -10,6 +10,11 @@ The page sends two kinds of audio measurement to the server:
         The start or the end of one period of speech. "source" is "caller" or "receptionist".
         "edge" is "start" or "end".
 
+The page sends one message for each text that the caller types:
+
+    {"type": "caller.text", "time_ms": 1734100000789.0, "text": "I need a cleaning"}
+        receptionist/typed_text.py passes the text to the listeners and to GPT-Live.
+
 "time_ms" is milliseconds since 1 January 1970, from the clock of the page computer.
 The page and the server run on the same computer, so the two clocks agree.
 
@@ -31,10 +36,13 @@ log = logging.getLogger(__name__)
 
 AUDIO_LEVEL = "audio.level"
 AUDIO_SPEECH = "audio.speech"
+CALLER_TEXT = "caller.text"
 TURN_DELAY = "turn.delay"
 
 SPEECH_SOURCES = ("caller", "receptionist")
 SPEECH_EDGES = ("start", "end")
+# The text box of the page has the same limit (maxlength in web/index.html). OpenAI accepts 500 tokens in one append.
+MAX_CALLER_TEXT_CHARACTERS = 500
 
 # The functions that a listener module may define. Each function is optional.
 #   on_call_start(call)                  after the session is created
@@ -95,6 +103,12 @@ def parse_page_message(text: str) -> dict:
         if message.get("edge") not in SPEECH_EDGES:
             raise PageMessageError(f"'edge' must be one of {SPEECH_EDGES}")
         return speech_edge(time_ms=_number(message, "time_ms"), source=message["source"], edge=message["edge"])
+    if kind == CALLER_TEXT:
+        text = message.get("text")
+        text = " ".join(text.split()) if isinstance(text, str) else ""
+        if not 0 < len(text) <= MAX_CALLER_TEXT_CHARACTERS:
+            raise PageMessageError(f"'text' must be text with 1 to {MAX_CALLER_TEXT_CHARACTERS} characters")
+        return {"type": CALLER_TEXT, "time_ms": _number(message, "time_ms"), "text": text}
     raise PageMessageError(f"unknown message type {kind!r}")
 
 

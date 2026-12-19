@@ -147,6 +147,40 @@ p { margin: 0; }
   text-align: center;
 }
 
+/* The mode button shows both modes. The page highlights the mode that is in use. */
+.mode {
+  font: inherit;
+  font-size: 0.9rem;
+  display: inline-flex;
+  gap: 4px;
+  min-height: 44px;
+  padding: 4px;
+  border-radius: 999px;
+  border: 1px solid var(--line);
+  background: var(--bg);
+  color: var(--muted);
+  cursor: pointer;
+}
+.mode span { display: grid; place-items: center; padding: 4px 16px; border-radius: 999px; }
+.mode[data-mode="speak"] span:first-child, .mode[data-mode="type"] span:last-child { background: var(--accent); color: var(--accent-ink); font-weight: 600; }
+.mode:disabled { opacity: 0.45; cursor: not-allowed; }
+.mode:focus-visible, .typed input:focus-visible { outline: 3px solid var(--accent); outline-offset: 2px; }
+
+.typed { width: 100%; max-width: 360px; display: grid; gap: 4px; }
+.typed[hidden] { display: none; }
+.typed label { font-size: 0.9rem; color: var(--muted); }
+.typed input {
+  font: inherit;
+  width: 100%;
+  min-height: 44px;
+  padding: 8px 12px;
+  border-radius: 8px;
+  border: 1px solid var(--line);
+  background: var(--bg);
+  color: var(--ink);
+}
+.typed input:disabled { opacity: 0.6; cursor: not-allowed; }
+
 .controls { display: flex; flex-wrap: wrap; justify-content: center; gap: 10px; width: 100%; }
 
 .button {
@@ -234,7 +268,7 @@ th { font-size: 0.8rem; color: var(--muted); font-weight: 600; }
   .stage {
     display: grid;
     grid-template-columns: auto minmax(0, 1fr);
-    grid-template-areas: "orb levels" "orb muted" "orb controls";
+    grid-template-areas: "orb levels" "orb muted" "orb mode" "orb typed" "orb controls";
     align-items: center;
     column-gap: 20px;
     row-gap: 10px;
@@ -242,6 +276,8 @@ th { font-size: 0.8rem; color: var(--muted); font-weight: 600; }
   .orb-box { grid-area: orb; }
   .levels { grid-area: levels; max-width: none; }
   .muted-note { grid-area: muted; }
+  .mode { grid-area: mode; justify-self: start; }
+  .typed { grid-area: typed; max-width: none; }
   .controls { grid-area: controls; justify-content: flex-start; }
   .button { min-width: 96px; flex-basis: 96px; padding: 10px 14px; }
 }

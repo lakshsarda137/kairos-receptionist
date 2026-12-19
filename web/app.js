@@ -7,6 +7,10 @@
 // The page also measures the microphone level and the reply audio level. The page sends
 // the levels and the start and end of each period of speech to the server. The message
 // formats are in receptionist/events.py.
+//
+// The page has two modes. In the spoken mode, the page sends the microphone audio. In the typed mode,
+// the microphone is off and the page sends a silent audio track, because GPT-Live expects audio input during
+// the whole session. The page sends each typed message to the server. The server passes the text to GPT-Live.
 
 "use strict";
 
@@ -20,6 +24,8 @@
   const SPEECH_START_MS = 80;          // the level must stay above the start margin this long
   const CALLER_END_HOLD_MS = 600;      // silence that ends a period of caller speech
   const REPLY_END_HOLD_MS = 300;       // silence that ends a period of receptionist speech
+  const TYPED_MUTE_MAX_MS = 3000;      // longest mute of a reply after a typed message
+  const MIC_SETTLE_MS = 200;           // the page ignores the microphone level this long after the microphone opens
   const ICE_WAIT_MS = 2000;            // longest wait for the browser to collect network addresses
   const CLOSE_WAIT_MS = 3000;          // longest wait for session.closed after the page sends session.close
   const ORB_REST_SCALE = 0.72;         // orb size at silence, as a fraction of the orb box
@@ -39,6 +45,10 @@
     orb: $("orb"),
     ring: $("ring"),
     micBar: $("mic-bar"),
+    micName: $("mic-name"),
+    mode: $("mode"),
+    typedForm: $("typed-form"),
+    typedText: $("typed-text"),
     replyBar: $("reply-bar"),
     mutedNote: $("muted-note"),
     transcript: $("transcript"),
@@ -80,6 +90,15 @@
       elements.end.disabled = !inCall;
     },
 
+    // mode is "speak" or "type".
+    setMode(mode) {
+      const typed = mode === "type";
+      elements.mode.dataset.mode = mode;
+      elements.mode.setAttribute("aria-checked", String(typed));
+      elements.typedForm.hidden = !typed;
+      elements.micName.textContent = typed ? "Microphone off" : "Your microphone";
+    },
+
     // micLevel and replyLevel are from 0 to 1, measured above the noise floor.
     setLevels(micLevel, replyLevel) {
       // The orb grows from 72 percent to 100 percent of the orb box, so the loudest speech
@@ -104,11 +123,12 @@
     // Caller text after a short reply joins the caller entry before the short reply, so the caller's
     // sentence stays in one entry. The short reply stays below the caller entry, and the next
     // receptionist text joins the short reply.
-    addTranscript(speaker, text) {
+    // A typed message is complete, so a typed message always gets an entry of its own.
+    addTranscript(speaker, text, typed = false) {
       if (!text) return;
       elements.transcriptEmpty.hidden = true;
       const box = elements.transcript;
-      if (/^[\s\p{P}]+$/u.test(text)) {
+      if (!typed && /^[\s\p{P}]+$/u.test(text)) {
         const earlier = [...box.querySelectorAll(`.entry.${speaker} .words`)].pop();
         if (earlier) {
           earlier.textContent = earlier.textContent.trimEnd() + text.trimStart();
@@ -117,7 +137,7 @@
       }
       const nearBottom = box.scrollHeight - box.scrollTop - box.clientHeight < 40;
       let entry = box.lastElementChild;
-      if (speaker === "caller" && entry && entry.classList.contains("receptionist") && isShortReply(entry)) {
+      if (!typed && speaker === "caller" && entry && entry.classList.contains("receptionist") && isShortReply(entry)) {
         const before = entry.previousElementSibling;
         if (before && before.classList.contains("caller")) {
           before.querySelector(".words").textContent += text;
@@ -125,7 +145,7 @@
           return;
         }
       }
-      if (!entry || !entry.classList.contains(speaker)) {
+      if (typed || !entry || !entry.classList.contains(speaker)) {
         entry = document.createElement("div");
         entry.className = `entry ${speaker}`;
         const name = document.createElement("span");
@@ -292,6 +312,7 @@
   // ------------------------------------------------------------------ one call
 
   let call = null;
+  let mode = "speak";  // "speak" or "type". The mode stays the same for the next call.
 
   const clockMs = () => performance.timeOrigin + performance.now();
 
@@ -323,6 +344,7 @@
     socket.addEventListener("open", () => {
       if (!call) return;
       call.pendingMessages.splice(0).forEach((message) => socket.send(JSON.stringify(message)));
+      updateTypedBox();
     });
     socket.addEventListener("message", (event) => {
       let message;
@@ -335,7 +357,9 @@
   function handleSessionEvent(event) {
     switch (event.type) {
       case "session.started":
-        ui.setStatus("Connected. The receptionist greets you first. Then speak normally.", "ok");
+        ui.setStatus(`Connected. The receptionist greets you first. Then ${mode === "type" ? "type a message and press Enter" : "speak normally"}.`, "ok");
+        if (call) call.started = true;
+        updateTypedBox();
         break;
       case "session.input_transcript.delta":
         ui.addTranscript("caller", event.delta);
@@ -359,14 +383,147 @@
     }
   }
 
+  // ------------------------------------------------------------------ spoken mode and typed mode
+
+  function openMicrophone() {
+    return navigator.mediaDevices.getUserMedia({
+      audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true },
+    });
+  }
+
+  // Measures the level of a newly opened microphone with a new speech detector. The old noise floor is too low
+  // after the typed mode, and the first samples of a microphone are silent.
+  function listenToMicrophone(thisCall, microphone) {
+    thisCall.microphone = microphone;
+    thisCall.micSource = thisCall.audioContext.createMediaStreamSource(microphone);
+    thisCall.micSource.connect(thisCall.micAnalyser);
+    thisCall.caller = makeSpeechDetector("caller", CALLER_END_HOLD_MS);
+    thisCall.micReadyAt = clockMs() + MIC_SETTLE_MS;
+  }
+
+  function closeMicrophone(thisCall) {
+    if (!thisCall.microphone) return;
+    thisCall.microphone.getTracks().forEach((track) => track.stop());
+    thisCall.micSource.disconnect();
+    thisCall.microphone = null;
+  }
+
+  // Returns an audio track that contains only silence.
+  function makeSilentTrack(audioContext) {
+    const silence = audioContext.createConstantSource();
+    silence.offset.value = 0;
+    const output = audioContext.createMediaStreamDestination();
+    silence.connect(output);
+    silence.start();
+    return output.stream.getAudioTracks()[0];
+  }
+
+  // The page accepts typed text when the session has started and the server can get the text.
+  function canType() {
+    return mode === "type" && call !== null && call.started && !call.ending &&
+      call.socket !== null && call.socket.readyState === WebSocket.OPEN;
+  }
+
+  function updateTypedBox() {
+    const wasDisabled = elements.typedText.disabled;
+    elements.typedText.disabled = !canType();
+    if (wasDisabled && canType()) elements.typedText.focus();
+  }
+
+  function setMode(nextMode) {
+    mode = nextMode;
+    ui.setMode(mode);
+    updateTypedBox();
+  }
+
+  async function switchMode() {
+    const thisCall = call;
+    if (!thisCall) {
+      setMode(mode === "speak" ? "type" : "speak");
+      ui.setStatus(mode === "type" ? "Press Start call. The microphone stays off." : "Press Start call. The browser then asks to use the microphone.", "idle");
+      return;
+    }
+    elements.mode.disabled = true;
+    try {
+      if (mode === "speak") await turnMicrophoneOff(thisCall);
+      else await turnMicrophoneOn(thisCall);
+    } catch (error) {
+      if (call === thisCall) ui.setStatus(`The page did not change the mode (${error.name}). The call continues.`, "error");
+    } finally {
+      // A new call enables the button itself.
+      if (call === thisCall || call === null) elements.mode.disabled = false;
+    }
+  }
+
+  async function turnMicrophoneOff(thisCall) {
+    if (thisCall.caller.speaking) {
+      sendToServer({ type: "audio.speech", source: "caller", edge: "end", time_ms: clockMs() });
+      ui.setCallerSpeaking(false);
+    }
+    closeMicrophone(thisCall);
+    thisCall.caller = makeSpeechDetector("caller", CALLER_END_HOLD_MS);
+    setMode("type");
+    if (thisCall.started) ui.setStatus("The microphone is off. Type a message and press Enter.", "ok");
+    await thisCall.sender.replaceTrack(thisCall.silentTrack);
+  }
+
+  async function turnMicrophoneOn(thisCall) {
+    let microphone;
+    try {
+      microphone = await openMicrophone();
+    } catch (error) {
+      if (call === thisCall) ui.setStatus(`The browser did not allow the microphone (${error.name}). You can continue to type.`, "error");
+      return;
+    }
+    if (call !== thisCall) {
+      microphone.getTracks().forEach((track) => track.stop());
+      return;
+    }
+    listenToMicrophone(thisCall, microphone);
+    setMode("speak");
+    if (thisCall.started) ui.setStatus("The microphone is on. Speak normally.", "ok");
+    await thisCall.sender.replaceTrack(microphone.getAudioTracks()[0]);
+  }
+
+  // Sends the typed message. The speech start and the speech end make the server treat the message as one turn of
+  // caller speech: the server stops a reply that is playing and measures the reply delay.
+  function sendTypedText(event) {
+    event.preventDefault();
+    const text = elements.typedText.value.trim();
+    if (!text || !canType()) return;
+    const now = clockMs();
+    if (call.receptionist.speaking) {
+      call.interrupted = true;
+      // GPT-Live can go from the old reply into the answer without a pause. The page then detects no end of the old
+      // reply, so the mute has a time limit. In the calls of 14 and 15 December 2026, a reply stopped at most 2.5 seconds
+      // after an interruption.
+      call.muteUntil = now + TYPED_MUTE_MAX_MS;
+      updateMute(now);
+    }
+    sendToServer({ type: "audio.speech", source: "caller", edge: "start", time_ms: now });
+    sendToServer({ type: "caller.text", time_ms: now, text });
+    sendToServer({ type: "audio.speech", source: "caller", edge: "end", time_ms: now });
+    ui.addTranscript("caller", text, true);
+    elements.typedText.value = "";
+  }
+
+  function updateMute(now) {
+    if (call.interrupted && (!call.receptionist.speaking || now >= call.muteUntil)) call.interrupted = false;
+    if (elements.replyAudio.muted !== call.interrupted) {
+      elements.replyAudio.muted = call.interrupted;
+      ui.setMuted(call.interrupted);
+    }
+  }
+
   // Measures both levels, detects speech, mutes an interrupted reply and sends measurements.
   function sample() {
     if (!call) return;
     const now = clockMs();
-    const micLevel = readLevel(call.micAnalyser, call.micBuffer);
+    const micReady = call.microphone !== null && now >= call.micReadyAt;
+    const micLevel = micReady ? readLevel(call.micAnalyser, call.micBuffer) : 0;
     const replyLevel = call.replyAnalyser ? readLevel(call.replyAnalyser, call.replyBuffer) : 0;
 
-    const callerEdge = call.caller.update(micLevel, now);
+    const callerEdge = micReady ? call.caller.update(micLevel, now) : null;
     const replyEdge = call.receptionist.update(replyLevel, now);
     if (callerEdge) {
       sendToServer({ type: "audio.speech", source: "caller", ...callerEdge });
@@ -376,12 +533,11 @@
 
     // The caller speaks over the reply: mute the reply audio until the reply stops.
     // GPT-Live may keep speaking briefly after an interruption, and no API command stops the speech.
-    if (callerEdge && callerEdge.edge === "start" && call.receptionist.speaking) call.interrupted = true;
-    if (call.interrupted && !call.receptionist.speaking) call.interrupted = false;
-    if (elements.replyAudio.muted !== call.interrupted) {
-      elements.replyAudio.muted = call.interrupted;
-      ui.setMuted(call.interrupted);
+    if (callerEdge && callerEdge.edge === "start" && call.receptionist.speaking) {
+      call.interrupted = true;
+      call.muteUntil = Infinity;
     }
+    updateMute(now);
 
     call.micDisplay = call.caller.displayLevel(micLevel);
     call.replyDisplay = call.receptionist.displayLevel(replyLevel);
@@ -410,29 +566,34 @@
     if (call) return;
     ui.setButtons(true);
     ui.clearTranscript();
-    ui.setStatus("Asking for the microphone.", "busy");
+    elements.mode.disabled = true;
 
-    let microphone;
-    try {
-      microphone = await navigator.mediaDevices.getUserMedia({
-        audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true },
-      });
-    } catch (error) {
-      ui.setButtons(false);
-      ui.setStatus(`The browser did not allow the microphone (${error.name}). Allow the microphone for this page and press Start call again.`, "error");
-      return;
+    let microphone = null;
+    if (mode === "speak") {
+      ui.setStatus("Asking for the microphone.", "busy");
+      try {
+        microphone = await openMicrophone();
+      } catch (error) {
+        ui.setButtons(false);
+        elements.mode.disabled = false;
+        ui.setStatus(`The browser did not allow the microphone (${error.name}). Allow the microphone for this page and press Start call again.`, "error");
+        return;
+      }
     }
 
     const audioContext = new AudioContext();
     await audioContext.resume();
     const micAnalyser = audioContext.createAnalyser();
     micAnalyser.fftSize = 1024;
-    audioContext.createMediaStreamSource(microphone).connect(micAnalyser);
 
     const peer = new RTCPeerConnection();
     call = {
       peer,
-      microphone,
+      microphone: null,
+      micSource: null,
+      micReadyAt: 0,
+      silentTrack: makeSilentTrack(audioContext),
+      sender: null,
       audioContext,
       micAnalyser,
       micBuffer: new Float32Array(micAnalyser.fftSize),
@@ -444,6 +605,8 @@
       caller: makeSpeechDetector("caller", CALLER_END_HOLD_MS),
       receptionist: makeSpeechDetector("receptionist", REPLY_END_HOLD_MS),
       interrupted: false,
+      muteUntil: Infinity,
+      started: false,
       lastLevelSent: 0,
       micDisplay: 0,
       replyDisplay: 0,
@@ -454,6 +617,7 @@
       ending: false,
     };
     const thisCall = call;
+    if (microphone) listenToMicrophone(thisCall, microphone);
     thisCall.sampler = setInterval(sample, SAMPLE_INTERVAL_MS);
     thisCall.frame = requestAnimationFrame(draw);
 
@@ -472,7 +636,9 @@
           finishCall("The audio connection to OpenAI failed. Press Start call to try again.", "error");
         }
       });
-      microphone.getAudioTracks().forEach((track) => peer.addTrack(track, microphone));
+      const track = microphone ? microphone.getAudioTracks()[0] : thisCall.silentTrack;
+      thisCall.sender = peer.addTrack(track, new MediaStream([track]));
+      elements.mode.disabled = false;
 
       // OpenAI sends session events on the data channel named "oai-events".
       // The OpenAI WebRTC guide: "Create the event channel before creating the SDP offer."
@@ -516,6 +682,7 @@
     const thisCall = call;
     thisCall.ending = true;
     elements.end.disabled = true;
+    updateTypedBox();
     ui.setStatus("Ending the call.", "busy");
     if (thisCall.channel && thisCall.channel.readyState === "open") {
       thisCall.channel.send(JSON.stringify({ type: "session.close" }));
@@ -538,7 +705,7 @@
     }
     if (thisCall.socket) thisCall.socket.close();
     thisCall.peer.close();
-    thisCall.microphone.getTracks().forEach((track) => track.stop());
+    closeMicrophone(thisCall);
     thisCall.audioContext.close();
     elements.replyAudio.srcObject = null;
     elements.replyAudio.muted = false;
@@ -546,11 +713,14 @@
     ui.setCallerSpeaking(false);
     ui.setLevels(0, 0);
     ui.setButtons(false);
+    updateTypedBox();
     ui.setStatus(text, tone);
   }
 
   elements.start.addEventListener("click", startCall);
   elements.end.addEventListener("click", endCall);
+  elements.mode.addEventListener("click", switchMode);
+  elements.typedForm.addEventListener("submit", sendTypedText);
 
   // Closing the tab ends the session, so OpenAI stops charging for the session.
   // The server also closes the session when the page socket closes.
@@ -561,4 +731,5 @@
   });
 
   ui.setLevels(0, 0);
+  ui.setMode(mode);
 })();
