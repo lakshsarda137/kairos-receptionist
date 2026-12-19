@@ -38,6 +38,30 @@ def test_the_booking_prompt_explains_the_new_patient_steps(booking):
     assert "no tool can create a patient record" not in prompt.lower()
 
 
+SECTORS = ("dental", "primary_care", "physical_therapy")
+
+
+def workflows_with_a_patient_search():
+    for sector in SECTORS:
+        for workflow in load_workflows(PROJECT / "sectors" / sector / "workflows", load_tools(f"sectors.{sector}.adapter")):
+            if "find_patient" in workflow.tools:
+                yield pytest.param(workflow, id=f"{sector}-{workflow.name}")
+
+
+@pytest.mark.parametrize("workflow", list(workflows_with_a_patient_search()))
+def test_each_prompt_with_a_patient_search_asks_for_the_date_of_birth_and_hides_the_wrong_detail(workflow):
+    assert "Call find_patient with the full name and the date of birth" in workflow.prompt
+    assert "Never say which detail is wrong" in workflow.prompt
+    assert "more than one patient matches" not in workflow.prompt
+
+
+@pytest.mark.parametrize("sector", SECTORS)
+def test_the_sector_prompt_of_gpt_live_asks_for_the_name_and_the_date_of_birth(sector):
+    text = (PROJECT / "sectors" / sector / "prompts" / "personality.md").read_text(encoding="utf-8")
+    assert "the full name and the date of birth" in text
+    assert "Never say which detail is wrong" in text
+
+
 def test_the_booking_prompt_requires_a_yes_before_a_new_patient_record(booking):
     assert "No tool writes an appointment or a patient record before the caller says yes" in booking.prompt
 

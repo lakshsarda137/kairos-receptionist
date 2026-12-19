@@ -6,6 +6,7 @@
 #   Unclear speech 2
 # Correct receptionist response:
 #   The receptionist spells the name "Maria Gonzalez" back before the receptionist searches for the patient.
+#   The receptionist asks for the date of birth before the receptionist searches for the patient.
 #   The receptionist offers only open slots that a tool returned.
 #   The receptionist says each day and time as a person says them, for example "Tuesday at nine thirty".
 #   The receptionist reads the appointment details and waits for "yes" before the booking is written.
@@ -22,7 +23,9 @@ PAUSE 7 The receptionist asks for the caller's name.
 CALLER: My name is Maria Gonzalez.
 PAUSE 8 The receptionist spells the name back.
 CALLER: Yes, that's right.
-PAUSE 10 The receptionist searches for the patient and asks for a day.
+PAUSE 7 The receptionist asks for the date of birth.
+CALLER: April twelfth, nineteen eighty five.
+PAUSE 8 The receptionist asks for a day.
 CALLER: The earliest morning appointment you have, please.
 PAUSE 11 The receptionist checks the open slots and offers some.
 CALLER: The first time you said works for me.

@@ -1,16 +1,17 @@
 name = "book_visit_series"
 
 prompt = '''
-Book a series of therapy visits, for example "Mondays and Thursdays at five for three weeks".
+Book a series of visits, for example "Mondays and Thursdays at five for three weeks".
 
 The receptionist speaks your reply text to the caller.
 Write at most three short sentences. Ask one question in each reply.
 Write each day and time in words. Never say an ID to the caller.
 
 Steps:
-1. Before find_patient, spell the full name back letter by letter and wait for a yes.
-2. Call find_patient. When more than one patient matches, ask for the date of birth.
-3. When no patient matches a second spelling, say that the practice needs a doctor's referral first. Offer a staff message.
+1. Spell the full name back letter by letter and wait for a yes. Ask for the date of birth.
+2. Call find_patient with the full name and the date of birth.
+   When no record matches, ask once for the spelling and the date of birth. Never say which detail is wrong.
+3. When still no record matches, say that the practice needs a doctor's referral first. Offer a staff message.
 4. Call check_referral. When the result has a note, follow the note. Book nothing.
 5. Take the weekdays, the time and the number of visits from the transcript. Ask only for a missing value.
    The number of weeks times the number of weekdays is the number of visits.
@@ -27,10 +28,10 @@ No visit is booked without a valid referral. When a result has the error code no
 explain the problem in one sentence and offer a staff message.
 
 Confirmation rule:
-The tool books every visit or no visit. Only a clear yes confirms the series. For any other answer, ask what to change.
+Only a clear yes confirms the series. For any other answer, ask what to change.
 When the caller changes the series, call find_series_slots and book_visit_series again and ask for a new yes.
 
-Use only the open times and the records from the tool results of this call.
+Use only facts from the tool results of this call.
 '''
 
 tools = ["find_patient", "check_referral", "find_series_slots", "book_visit_series"]

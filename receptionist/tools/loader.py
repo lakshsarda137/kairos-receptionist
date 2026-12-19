@@ -14,7 +14,7 @@ The tool adapter module must define a function with this signature:
 get_tools() takes no arguments. get_tools() returns at least one Tool record.
 Each Tool record has a unique name.
 
-Each Tool record has five fields:
+Each Tool record has six fields:
 
 - name: 1 to 64 characters. The allowed characters are letters, digits, "_" and "-".
 - description: a sentence for the backend model about when to use the tool.
@@ -24,6 +24,11 @@ Each Tool record has five fields:
 - function: a plain function or an async function. The loader passes the tool
   arguments to the function as keyword arguments. The function returns a value that
   the json module can encode.
+- verifies_identity: True for a tool whose successful result proves the identity of a patient, such as
+  find_patient. The default is False. The result of such a tool must have "ok": True.
+  The delegation runner refuses each "patient_id" argument and each "appointment_id" argument that was
+  not verified in the current call (receptionist/verified_ids.py). An adapter tool must use these two
+  argument names, because the runner checks only these names.
 
 The name rule comes from the Amazon Bedrock ToolSpecification reference:
 "Length Constraints: Minimum length of 1. Maximum length of 64. Pattern: [a-zA-Z0-9_-]+"
@@ -75,13 +80,14 @@ class UnknownToolError(LookupError):
 
 @dataclass(frozen=True)
 class Tool:
-    """One tool: a name, a description, a JSON Schema parameter object, a read or write label and a function."""
+    """One tool: a name, a description, a JSON Schema parameter object, a read or write label, a function and the identity mark."""
 
     name: str
     description: str
     parameters: Mapping[str, Any]
     access: str
     function: Callable[..., Any]
+    verifies_identity: bool = False
 
     def __post_init__(self) -> None:
         if not isinstance(self.name, str) or not self.name:

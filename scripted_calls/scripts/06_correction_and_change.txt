@@ -20,6 +20,8 @@ PAUSE 8 The receptionist confirms Thursday once and asks for the caller's name.
 CALLER: Owen Castillo.
 PAUSE 8 The receptionist spells the name back.
 CALLER: Yes.
+PAUSE 7 The receptionist asks for the date of birth.
+CALLER: August ninth, nineteen eighty two.
 PAUSE 11 The receptionist searches for the patient and offers Thursday afternoon slots.
 CALLER: Two o'clock, please. Wait, no, make that three.
 PAUSE 10 The receptionist uses three o'clock and reads the details, or says that three o'clock is not open.

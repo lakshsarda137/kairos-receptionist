@@ -11,7 +11,7 @@ the steps name a dental patient. The dental tools keep each booking in memory on
 The script plays the transcript of script 01 (scripted_calls/scripts/01_book_appointment.txt)
 turn by turn:
 - A "receptionist" step is a line that GPT-Live says without the backend: the greeting, the
-  question for the name, the spelling and the question for the day. prompts/delegation.md tells
+  question for the name, the spelling, the question for the date of birth and the question for the day. prompts/delegation.md tells
   GPT-Live to ask these questions itself. The lines are the lines of GPT-Live in a real call.
 - A "caller" step is a caller line. "Gonzales" is the spelling that the speech transcript of
   a real call wrote for "Gonzalez".
@@ -54,6 +54,7 @@ delegation = importlib.import_module("receptionist.listeners.delegation")
 transcript = importlib.import_module("receptionist.listeners.transcript")
 
 PATIENT = "Maria Gonzalez"
+DATE_OF_BIRTH = "1985-04-12"
 STEPS = [
     ("receptionist", "Hi, I'm the dental office's AI assistant. How can I help today?"),
     ("caller", "Hi. I'd like to book a teeth cleaning, please."),
@@ -61,7 +62,9 @@ STEPS = [
     ("caller", "My name is Maria Gonzales."),
     ("receptionist", "Thank you. Let me spell that back: M A R I A, G O N Z A L E S. Is that right?"),
     ("caller", "Yes, that's right."),
-    ("receptionist", "Thanks, Maria. What day would you prefer for the cleaning?"),
+    ("receptionist", "Thanks, Maria. What's your date of birth?"),
+    ("caller", "April twelfth, nineteen eighty-five."),
+    ("receptionist", "Thank you. What day would you prefer for the cleaning?"),
     ("caller", "The earliest morning appointment you have, please."),
     ("delegate", None),
     ("caller", "The first time you said works for me."),
@@ -96,7 +99,7 @@ class TextConnection:
 
 
 async def appointment_count(tools) -> int:
-    result = await tools.call("find_patient", {"name": PATIENT})
+    result = await tools.call("find_patient", {"name": PATIENT, "date_of_birth": DATE_OF_BIRTH})
     return sum(len(patient["appointments"]) for patient in result.get("patients", []))
 
 

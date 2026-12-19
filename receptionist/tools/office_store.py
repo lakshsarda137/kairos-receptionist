@@ -29,7 +29,7 @@ from typing import Any, Mapping
 
 from receptionist import clock
 from receptionist.tools.loader import READ, WRITE, Tool
-from receptionist.tools.names import CLOSE_MATCH_NOTE, EXACT, name_match
+from receptionist.tools.names import CLOSE, CLOSE_MATCH_NOTE, EXACT, name_match
 from receptionist.tools.slots import build_slots, has_started
 
 OFFICE_FILE = "office.json"
@@ -48,6 +48,13 @@ DEFAULT_OFFICE_TOPICS = {
 ERROR_NOTE = (
     'Each result has "ok". When "ok" is false, the result has an "error" sentence. '
     "Tell the caller the problem in plain words."
+)
+
+# The error of find_patient for a wrong name, a wrong date of birth and an unknown patient. The text is the same in
+# each case and repeats no argument, so a caller cannot find out which detail is wrong.
+NO_MATCH_TEXT = (
+    "No patient record matches the name and the date of birth together. Ask the caller to spell the first name and "
+    "the last name, and to say the date of birth again. Never say which detail is wrong."
 )
 
 # The server runs a write in two calls (receptionist/pending_writes.py). The description of each write tool says so,
@@ -158,6 +165,33 @@ class OfficeStore:
     def _taken_slot_ids(state: dict[str, Any]) -> set[str]:
         return {appointment["slot_id"] for appointment in state["appointments"]}
 
+    @staticmethod
+    def _name_match(words: list[str], patient: dict[str, Any]) -> str | None:
+        """Return EXACT, CLOSE or None. The words must include a word of the first name and a word of the last name."""
+        first = patient["first_name"].lower().split()
+        last = patient["last_name"].lower().split()
+        if not all(any(name_match([word], part) for word in words) for part in (first, last)):
+            return None
+        return name_match(words, first + last)
+
+    def _patient_with_appointments(self, state: dict[str, Any], patient: dict[str, Any]) -> dict[str, Any]:
+        appointments = []
+        for appointment in state["appointments"]:
+            if appointment["patient_id"] != patient["patient_id"]:
+                continue
+            slot = self._find_by_id(state["slots"], "slot_id", appointment["slot_id"])
+            listed = {"appointment_id": appointment["appointment_id"]}
+            listed.update(self._slot_times(slot))
+            listed["reason"] = appointment["reason"]
+            appointments.append(listed)
+        return {
+            "patient_id": patient["patient_id"],
+            "name": self._patient_name(patient),
+            "date_of_birth": patient["date_of_birth"],
+            "phone": patient["phone"],
+            "appointments": appointments,
+        }
+
     def _appointment_result(self, state: dict[str, Any], appointment: dict[str, Any]) -> dict[str, Any]:
         patient = self._find_by_id(state["patients"], "patient_id", appointment["patient_id"])
         slot = self._find_by_id(state["slots"], "slot_id", appointment["slot_id"])
@@ -197,7 +231,7 @@ class OfficeStore:
     def unknown_patient_id(patient_id: Any) -> dict[str, Any]:
         return error_result(
             "unknown_patient",
-            f"No patient has the ID '{patient_id}'. Call find_patient with the caller's name to get the patient ID.",
+            f"No patient has the ID '{patient_id}'. Call find_patient with the full name and the date of birth to get the patient ID.",
         )
 
     @staticmethod
@@ -205,57 +239,44 @@ class OfficeStore:
         return error_result(
             "unknown_appointment",
             f"No appointment has the ID '{appointment_id}'. "
-            "Call find_patient with the caller's name to list the appointments of the patient.",
+            "Call find_patient with the full name and the date of birth to list the appointments of the patient.",
         )
 
     # Tool functions.
 
-    def find_patient(self, name: str) -> dict[str, Any]:
-        """Return every patient whose full name contains each word of the given name. Letter case does not matter.
+    def find_patient(self, name: str, date_of_birth: str) -> dict[str, Any]:
+        """Return the patient with the name and the exact date of birth. Letter case of the name does not matter.
 
-        When no name matches exactly, a name with one changed letter in a word also matches
-        (receptionist/tools/names.py). The result then has a "note" for the backend model.
+        The name must have a word of the first name and a word of the last name. When no name matches exactly,
+        one record with one changed letter in a word also matches (receptionist/tools/names.py).
+        The result then has a "note" for the backend model.
+
+        A wrong name and a wrong date of birth give the same error, so the error does not say whether a patient exists.
         """
         query = clean_text(name)
         if query is None:
             return error_result("invalid_argument", "The patient name is empty. Ask the caller for the full name.")
+        try:
+            birth = Date.fromisoformat(date_of_birth).isoformat()
+        except (TypeError, ValueError):
+            return error_result(
+                "invalid_date",
+                "The date of birth is not in the format YYYY-MM-DD. Ask the caller for the date of birth when the caller has not given the date.",
+            )
         words = query.lower().split()
         with self.lock:
             state = self.store()
-            matches = []
-            kinds = []
+            matches: dict[str, list[dict[str, Any]]] = {EXACT: [], CLOSE: []}
             for patient in state["patients"]:
-                name_words = self._patient_name(patient).lower().split()
-                kind = name_match(words, name_words)
-                if kind is None:
-                    continue
-                appointments = []
-                for appointment in state["appointments"]:
-                    if appointment["patient_id"] != patient["patient_id"]:
-                        continue
-                    slot = self._find_by_id(state["slots"], "slot_id", appointment["slot_id"])
-                    listed = {"appointment_id": appointment["appointment_id"]}
-                    listed.update(self._slot_times(slot))
-                    listed["reason"] = appointment["reason"]
-                    appointments.append(listed)
-                kinds.append(kind)
-                matches.append(
-                    {
-                        "patient_id": patient["patient_id"],
-                        "name": self._patient_name(patient),
-                        "date_of_birth": patient["date_of_birth"],
-                        "phone": patient["phone"],
-                        "appointments": appointments,
-                    }
-                )
-        if not matches:
-            return error_result(
-                "unknown_patient",
-                f"No patient matches the name '{query}'. Ask the caller to spell the first name and the last name.",
-            )
-        if EXACT in kinds:
-            return {"ok": True, "patients": copy.deepcopy([m for m, kind in zip(matches, kinds) if kind == EXACT])}
-        return {"ok": True, "note": CLOSE_MATCH_NOTE, "patients": copy.deepcopy(matches)}
+                kind = self._name_match(words, patient)
+                if kind is not None and patient["date_of_birth"] == birth:
+                    matches[kind].append(self._patient_with_appointments(state, patient))
+        if matches[EXACT]:
+            return {"ok": True, "patients": copy.deepcopy(matches[EXACT])}
+        # With two close records, the code cannot tell which patient the caller is.
+        if len(matches[CLOSE]) == 1:
+            return {"ok": True, "note": CLOSE_MATCH_NOTE, "patients": copy.deepcopy(matches[CLOSE])}
+        return error_result("unknown_patient", NO_MATCH_TEXT)
 
     def list_open_slots(self, date: str | None = None) -> dict[str, Any]:
         """Return every slot that has no appointment and has not started. A date in ISO format limits the result to slots on the date."""
@@ -312,8 +333,8 @@ class OfficeStore:
                 ):
                     return error_result(
                         "patient_exists",
-                        f"A patient record with this name and date of birth exists. The patient ID is '{patient['patient_id']}'. "
-                        "Use the existing patient ID.",
+                        "A patient record with this name and date of birth exists. "
+                        "Call find_patient with the same name and date of birth to get the patient ID.",
                     )
             existing_ids = {patient["patient_id"] for patient in state["patients"]}
             number = state["next_patient_number"]
@@ -501,22 +522,27 @@ def office_tools(store: OfficeStore) -> list[Tool]:
         Tool(
             name="find_patient",
             description=(
-                "Find a patient record by the caller's name. Use the tool before booking, rescheduling "
-                "or cancelling, to get the patient ID and the appointment IDs. Returns each matching patient "
-                "with the date of birth, the phone number and the booked appointments. "
-                "Confirm the date of birth with the caller when more than one patient matches. " + ERROR_NOTE
+                "Find a patient record by the full name and the exact date of birth. Use the tool before booking, "
+                "rescheduling or cancelling, to get the patient ID and the appointment IDs. Call the tool only when the "
+                "caller has said both. Returns the patient with the phone number and the booked appointments. "
+                "The server refuses each ID that did not come from a tool result of this call. " + ERROR_NOTE
             ),
             parameters=schema(
                 {
                     "name": {
                         "type": "string",
-                        "description": "The name the caller gave: a full name, a first name or a last name.",
-                    }
+                        "description": "The first name and the last name that the caller gave.",
+                    },
+                    "date_of_birth": {
+                        "type": "string",
+                        "description": "The date of birth that the caller said, in the format YYYY-MM-DD. Never guess the date.",
+                    },
                 },
-                ["name"],
+                ["name", "date_of_birth"],
             ),
             access=READ,
             function=store.find_patient,
+            verifies_identity=True,
         ),
         Tool(
             name="create_patient",
@@ -536,6 +562,7 @@ def office_tools(store: OfficeStore) -> list[Tool]:
             ),
             access=WRITE,
             function=store.create_patient,
+            verifies_identity=True,
         ),
         Tool(
             name="list_open_slots",

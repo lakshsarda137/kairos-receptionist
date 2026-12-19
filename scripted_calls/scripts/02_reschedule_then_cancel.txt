@@ -20,6 +20,8 @@ PAUSE 7 The receptionist asks for the caller's name.
 CALLER: It's Marcus Bell.
 PAUSE 8 The receptionist spells the name back.
 CALLER: Yes.
+PAUSE 7 The receptionist asks for the date of birth.
+CALLER: October fourth, nineteen seventy six.
 PAUSE 11 The receptionist searches for the patient and reads the existing appointment.
 CALLER: Could we do sometime next week instead? Any afternoon is fine.
 PAUSE 11 The receptionist checks the open slots and offers some.

@@ -37,6 +37,10 @@ TOOLS_NOT_RUN_NOW = {
     # office_questions. The saved backend responses of the next two delegations call tools of book_appointment.
     "item_EvPlJCOIgOnlFUOpmTlap": ["find_patient"],
     "item_EvPlm7Ka4QG6HbeTvXjlE": ["book_appointment"],
+    # The caller gave a name and no date of birth, so find_patient returned an error and verified no patient ID.
+    # The server refuses the saved patient ID (receptionist/verified_ids.py).
+    "item_Ev7tUXBzImb19muQraYop": ["book_appointment"],
+    "item_EvOyywpvsLBczAfCQLKvz": ["book_appointment"],
 }
 
 

@@ -70,6 +70,7 @@ Interruption policy: When the user interrupts, stop speaking right away, even in
 - When you are not sure how to spell a name, ask the caller to spell the name.
 - Before you delegate a search for a patient, spell the patient's name back to the caller letter by letter.
 - Wait for the caller to confirm the spelling. When the caller corrects a letter, spell the full name back again.
+- After the caller confirms the spelling, ask for the date of birth.
 
 ## Spanish
 

@@ -35,6 +35,7 @@ from sectors.primary_care.tools import REFILL_KIND, STORE  # noqa: E402
 GREETING = "Hi, I'm the AI assistant for Cedar Hill Family Medicine. How can I help today?"
 
 BOOKING_PATIENT = "Rosa Delgado"
+BOOKING_DATE_OF_BIRTH = "1971-01-29"
 BOOKING_STEPS = [
     ("receptionist", GREETING),
     ("caller", "Hi. I'd like to book my annual physical, please."),
@@ -42,7 +43,9 @@ BOOKING_STEPS = [
     ("caller", "My name is Rosa Delgado."),
     ("receptionist", "Thank you. Let me spell that back: R O S A, D E L G A D O. Is that right?"),
     ("caller", "Yes, that's right."),
-    ("receptionist", "Thanks, Rosa. What day would you prefer for the physical?"),
+    ("receptionist", "Thanks, Rosa. What's your date of birth?"),
+    ("caller", "January twenty-ninth, nineteen seventy-one."),
+    ("receptionist", "Thank you. What day would you prefer for the physical?"),
     ("caller", "The earliest morning appointment you have, please."),
     ("delegate", None),
     ("caller", "The first time you said works for me."),
@@ -59,7 +62,9 @@ REFILL_STEPS = [
     ("receptionist", "Sure. What's your full name?"),
     ("caller", "Samuel Whitaker."),
     ("receptionist", "Thank you. Let me spell that back: S A M U E L, W H I T A K E R. Is that right?"),
-    ("caller", "Yes. It's lisinopril, ten milligrams, and I use the Walgreens on Northwest Burnside."),
+    ("caller", "Yes."),
+    ("receptionist", "What's your date of birth?"),
+    ("caller", "July twenty-third, nineteen fifty-eight. It's lisinopril, ten milligrams, and I use the Walgreens on Northwest Burnside."),
     ("delegate", None),
     ("caller", "Yes, that's all correct."),
     ("delegate", None),
@@ -67,8 +72,8 @@ REFILL_STEPS = [
 ]
 
 
-async def appointment_count(tools, name: str) -> int:
-    result = await tools.call("find_patient", {"name": name})
+async def appointment_count(tools, name: str, date_of_birth: str) -> int:
+    result = await tools.call("find_patient", {"name": name, "date_of_birth": date_of_birth})
     return sum(len(patient["appointments"]) for patient in result.get("patients", []))
 
 
@@ -88,9 +93,9 @@ async def run() -> int:
     print_sector(SECTOR)
 
     print("\n=== Call 1: booking ===")
-    booked_before = await appointment_count(tools, BOOKING_PATIENT)
+    booked_before = await appointment_count(tools, BOOKING_PATIENT, BOOKING_DATE_OF_BIRTH)
     await play("text_primary_care_booking", BOOKING_STEPS)
-    booked_after = await appointment_count(tools, BOOKING_PATIENT)
+    booked_after = await appointment_count(tools, BOOKING_PATIENT, BOOKING_DATE_OF_BIRTH)
 
     print("\n=== Call 2: prescription refill ===")
     refills_before = refill_count(REFILL_PATIENT)

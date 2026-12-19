@@ -91,7 +91,7 @@ async def test_each_tool_is_called_by_name_through_the_tool_set_and_returns_samp
     patient = patients[3]
     patient_name = f"{patient['first_name']} {patient['last_name']}"
 
-    found = await tool_set.call("find_patient", {"name": patient_name})
+    found = await tool_set.call("find_patient", {"name": patient_name, "date_of_birth": patient["date_of_birth"]})
     assert found["patients"][0]["patient_id"] == patient["patient_id"]
 
     slots = await tool_set.call("list_open_slots", {})
@@ -121,7 +121,7 @@ async def test_each_tool_is_called_by_name_through_the_tool_set_and_returns_samp
         {"first_name": "Ana", "last_name": "Testcaller", "date_of_birth": "1990-05-17", "phone": "555-0199"},
     )
     assert created["ok"] is True
-    new_patient = await tool_set.call("find_patient", {"name": "Ana Testcaller"})
+    new_patient = await tool_set.call("find_patient", {"name": "Ana Testcaller", "date_of_birth": "1990-05-17"})
     assert new_patient["patients"][0]["patient_id"] == created["patient"]["patient_id"]
 
     for result in (found, slots, info, booked, moved, cancelled, saved, created):
@@ -130,7 +130,7 @@ async def test_each_tool_is_called_by_name_through_the_tool_set_and_returns_samp
 
 async def test_tool_set_returns_error_results_for_unknown_patient_and_slot_that_is_not_open():
     tool_set = load_tools(ADAPTER_MODULE)
-    unknown = await tool_set.call("find_patient", {"name": "Nobody Unknownperson"})
+    unknown = await tool_set.call("find_patient", {"name": "Nobody Unknownperson", "date_of_birth": "1985-04-12"})
     assert unknown["ok"] is False and unknown["error_code"] == "unknown_patient"
     taken_slot_id = load_data("appointments.json")[0]["slot_id"]
     patient_id = load_data("patients.json")[3]["patient_id"]

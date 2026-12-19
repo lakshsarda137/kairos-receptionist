@@ -70,9 +70,23 @@ def test_each_sector_store_reads_its_own_data_folder():
 
 def test_find_patient_returns_the_patient_from_the_sample_data(store):
     patient = load_data(store, "patients.json")[0]
-    result = store.find_patient(f"{patient['first_name']} {patient['last_name']}")
+    result = store.find_patient(f"{patient['first_name']} {patient['last_name']}", patient["date_of_birth"])
     assert result["ok"] is True
     assert [match["patient_id"] for match in result["patients"]] == [patient["patient_id"]]
+
+
+def test_find_patient_returns_the_same_error_for_a_wrong_name_and_a_wrong_date_of_birth(store):
+    patient = load_data(store, "patients.json")[0]
+    wrong_name = store.find_patient("Nobody Unknownperson", patient["date_of_birth"])
+    wrong_birth = store.find_patient(f"{patient['first_name']} {patient['last_name']}", "1901-01-01")
+    assert wrong_name["error_code"] == "unknown_patient"
+    assert wrong_name == wrong_birth
+
+
+def test_find_patient_and_create_patient_are_the_tools_that_verify_the_identity(store):
+    tools = {tool.name: tool for tool in office_tools(store)}
+    assert {name for name, tool in tools.items() if tool.verifies_identity} == {"find_patient", "create_patient"}
+    assert tools["find_patient"].parameters["required"] == ["name", "date_of_birth"]
 
 
 def test_book_then_cancel_changes_the_open_slots_and_no_data_file(store):
@@ -141,18 +155,18 @@ def test_create_patient_adds_a_patient_who_can_book(store):
     assert created["ok"] is True
     patient_id = created["patient"]["patient_id"]
     assert patient_id not in {item["patient_id"] for item in load_data(store, "patients.json")}
-    assert [match["patient_id"] for match in store.find_patient("Ana Testcaller")["patients"]] == [patient_id]
+    assert [match["patient_id"] for match in store.find_patient("Ana Testcaller", NEW_PATIENT["date_of_birth"])["patients"]] == [patient_id]
     assert store.book_appointment(patient_id, open_slot_ids(store)[0], "First visit")["ok"] is True
     assert data_file_hashes(store) == before
     store.reset()
-    assert store.find_patient("Ana Testcaller")["error_code"] == "unknown_patient"
+    assert store.find_patient("Ana Testcaller", NEW_PATIENT["date_of_birth"])["error_code"] == "unknown_patient"
 
 
-def test_create_patient_for_an_existing_patient_returns_the_existing_patient_id(store):
+def test_create_patient_for_an_existing_patient_names_find_patient_and_no_patient_id(store):
     patient = load_data(store, "patients.json")[0]
     result = store.create_patient(patient["first_name"], patient["last_name"].lower(), patient["date_of_birth"], "555-0100")
     assert result["ok"] is False and result["error_code"] == "patient_exists"
-    assert patient["patient_id"] in result["error"]
+    assert patient["patient_id"] not in result["error"] and "find_patient" in result["error"]
 
 
 @pytest.mark.parametrize("date_of_birth", ["17 May 1990", "2026-12-15"])
@@ -163,7 +177,7 @@ def test_create_patient_with_a_wrong_date_of_birth_returns_an_error(store, date_
 
 def test_a_new_patient_in_one_sector_is_not_in_the_other_sector():
     assert dental_tools.STORE.create_patient(**NEW_PATIENT)["ok"] is True
-    assert primary_care_tools.STORE.find_patient("Ana Testcaller")["error_code"] == "unknown_patient"
+    assert primary_care_tools.STORE.find_patient("Ana Testcaller", NEW_PATIENT["date_of_birth"])["error_code"] == "unknown_patient"
 
 
 # The refill tool of the primary care sector.

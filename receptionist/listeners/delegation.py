@@ -49,7 +49,8 @@ Steps for one delegation
    choose_workflow. The first selection of a call is not a change. In the call of 2026-12-15 10:31, one
    delegation changed the workflow 4 times and answered after 13 seconds.
 5. The runner runs every tool call of one backend response at the same time with asyncio.gather()
-   (PRD, Latency requirement 5). Before a write tool runs, the runner checks the confirmation with
+   (PRD, Latency requirement 5). The runner refuses each patient ID and each appointment ID that was not
+   verified in the current call (receptionist/verified_ids.py). Before a write tool runs, the runner checks the confirmation with
    receptionist/pending_writes.py. The runner sends the tool results back to the backend model.
 6. The runner sends the reply text of the backend model to GPT-Live with session.commentary.append
    and the original delegation ID. The runner then calls delays.tool_result_sent(call, delegation_id).
@@ -103,6 +104,7 @@ from receptionist.pending_writes import (
     waiting_result,
 )
 from receptionist.tools import READ, Tool, ToolSet
+from receptionist.verified_ids import VerifiedIds, not_verified_result
 from receptionist.workflows import SelectedWorkflow, WorkflowSet
 
 log = logging.getLogger(__name__)
@@ -216,6 +218,8 @@ class _Running:
 class _CallState:
     workflow: str | None = None
     pending: PendingWrites = field(default_factory=PendingWrites)
+    # The patient IDs and the appointment IDs that the caller can use in this call.
+    verified: VerifiedIds = field(default_factory=VerifiedIds)
     running: dict[str, _Running] = field(default_factory=dict)
     seen: set[str] = field(default_factory=set)
     started: int = 0
@@ -530,6 +534,10 @@ async def _run_tool_call(
 
     tool = tools.get(name)
     arguments = tool_call.arguments
+    unverified = state.verified.unverified(arguments)
+    if unverified:
+        write_record(call, "delegation_unverified_id", delegation_id=delegation_id, tool=name, fields=unverified)
+        return ToolResult(call_id=tool_call.call_id, output=not_verified_result(name, unverified))
     check = None
     if tool.is_write:
         if not write_allowed:
@@ -555,6 +563,7 @@ async def _run_tool_call(
     start = time.perf_counter()
     try:
         output = await tools.call(name, arguments)
+        state.verified.add_from_result(tool, output)
         is_error = False
     except Exception as error:
         output = f"The tool {name} failed with {type(error).__name__}: {error}"

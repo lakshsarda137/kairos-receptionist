@@ -119,6 +119,7 @@ def open_slot_ids():
 
 PATIENT = load_data("patients.json")[0]
 PATIENT_NAME = f"{PATIENT['first_name']} {PATIENT['last_name']}"
+IDENTITY = {"name": PATIENT_NAME, "date_of_birth": PATIENT["date_of_birth"]}
 FIRST_SLOT, SECOND_SLOT = open_slot_ids()[:2]
 BOOKING = {"patient_id": PATIENT["patient_id"], "slot_id": FIRST_SLOT, "reason": "Cleaning"}
 
@@ -307,7 +308,7 @@ async def first_booking_request(call, backend, delegation_id="item_1"):
     """The caller asks for a booking. The backend model requests the booking at once. The listener stores the write."""
     backend.add(
         select("book_appointment"),
-        calls(("find_patient", {"name": PATIENT_NAME}), ("list_open_slots", {})),
+        calls(("find_patient", IDENTITY), ("list_open_slots", {})),
         calls(("book_appointment", BOOKING)),
         say(READING),
     )
@@ -355,7 +356,7 @@ async def test_create_patient_does_not_run_at_the_first_request_and_runs_after_a
 
     stored = backend.results_of("create_patient")
     assert len(stored) == 1 and stored[0]["error_code"] == CONFIRMATION_REQUIRED
-    assert dental_tools.STORE.find_patient("Ana Testcaller")["error_code"] == "unknown_patient"
+    assert dental_tools.STORE.find_patient("Ana Testcaller", NEW_PATIENT["date_of_birth"])["error_code"] == "unknown_patient"
     assert delegation.pending_write(call).tool_name == "create_patient"
 
     await feed(call, receptionist(NEW_PATIENT_READING), caller("Yes, that's right."))
@@ -365,7 +366,7 @@ async def test_create_patient_does_not_run_at_the_first_request_and_runs_after_a
 
     created = backend.results_of("create_patient")[-1]
     assert created["ok"] is True
-    found = dental_tools.STORE.find_patient("Ana Testcaller")
+    found = dental_tools.STORE.find_patient("Ana Testcaller", NEW_PATIENT["date_of_birth"])
     assert [match["patient_id"] for match in found["patients"]] == [created["patient"]["patient_id"]]
     assert delegation.pending_write(call) is None
 
@@ -409,6 +410,7 @@ async def test_a_second_request_in_the_same_delegation_does_not_run_the_write(ba
     await start(call)
     backend.add(
         select("book_appointment"),
+        calls(("find_patient", IDENTITY)),
         calls(("book_appointment", BOOKING)),
         calls(("book_appointment", BOOKING)),
         say(READING),
@@ -554,7 +556,7 @@ async def test_the_first_request_can_choose_the_workflow_and_call_a_tool_in_one_
 async def test_a_tool_outside_the_chosen_workflow_is_not_run(backend):
     """The first response chooses office_questions but calls find_patient. The runner returns an error and asks again."""
     backend.add(
-        calls((SELECT, {"workflow": "office_questions"}), ("find_patient", {"name": PATIENT_NAME})),
+        calls((SELECT, {"workflow": "office_questions"}), ("find_patient", IDENTITY)),
         say("Which day would you like?"),
     )
     call = make_call()
@@ -861,7 +863,7 @@ async def test_a_booking_call_through_the_server_listeners_logs_the_delegation_e
     await call_listeners(listeners, "on_call_start", call)
     fake.add(
         select("book_appointment"),
-        calls(("find_patient", {"name": PATIENT_NAME}), ("list_open_slots", {})),
+        calls(("find_patient", IDENTITY), ("list_open_slots", {})),
         calls(("book_appointment", BOOKING)),
         say(READING),
     )
@@ -1036,7 +1038,7 @@ async def test_speech_before_the_confirmation_question_is_not_the_reading(backen
     blocked = Block()
     backend.add(
         select("book_appointment"),
-        calls(("find_patient", {"name": PATIENT_NAME}), ("list_open_slots", {})),
+        calls(("find_patient", IDENTITY), ("list_open_slots", {})),
         calls(("book_appointment", BOOKING)),
         blocked,
         # Delegation item_2 runs while delegation item_1 waits at the block.
@@ -1220,7 +1222,7 @@ async def test_the_cancel_workflow_still_gets_the_reason_of_the_appointment(back
     call = make_call()
     await start(call)
     await first_booking_request(call, backend)
-    backend.add(select("reschedule_or_cancel"), calls(("find_patient", {"name": PATIENT_NAME})), say("Cancel the visit?"))
+    backend.add(select("reschedule_or_cancel"), calls(("find_patient", IDENTITY)), say("Cancel the visit?"))
     await feed(call, receptionist(READING), caller("No. Cancel my old appointment."), delegation_created("item_2"))
     await settle(call)
 

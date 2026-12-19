@@ -71,12 +71,12 @@ def test_data_folder_is_the_dental_data_folder():
     assert Path(STORE.data_folder).resolve() == DATA_FOLDER
 
 
-# Find a patient by name.
+# Find a patient by name and date of birth.
 
 
-def test_find_patient_by_full_name_returns_the_patient_from_the_sample_data():
+def test_find_patient_by_full_name_and_date_of_birth_returns_the_patient_from_the_sample_data():
     patient = load_data("patients.json")[0]
-    result = STORE.find_patient(name=full_name(patient))
+    result = STORE.find_patient(name=full_name(patient), date_of_birth=patient["date_of_birth"])
     assert result["ok"] is True
     assert [match["patient_id"] for match in result["patients"]] == [patient["patient_id"]]
     match = result["patients"][0]
@@ -88,24 +88,25 @@ def test_find_patient_by_full_name_returns_the_patient_from_the_sample_data():
 
 def test_find_patient_ignores_letter_case_and_extra_spaces():
     patient = load_data("patients.json")[0]
-    result = STORE.find_patient(name=f"  {full_name(patient).upper()}  ")
+    result = STORE.find_patient(name=f"  {full_name(patient).upper()}  ", date_of_birth=patient["date_of_birth"])
     assert [match["patient_id"] for match in result["patients"]] == [patient["patient_id"]]
 
 
-def test_find_patient_by_last_name_returns_every_patient_with_that_last_name():
+def test_find_patient_returns_only_the_family_member_with_the_date_of_birth():
     patients = load_data("patients.json")
     last_name = patients[1]["last_name"]
-    expected = [patient["patient_id"] for patient in patients if patient["last_name"] == last_name]
-    assert len(expected) >= 2
-    result = STORE.find_patient(name=last_name)
-    assert [match["patient_id"] for match in result["patients"]] == expected
+    family = [patient for patient in patients if patient["last_name"] == last_name]
+    assert len(family) >= 2
+    for patient in family:
+        result = STORE.find_patient(name=full_name(patient), date_of_birth=patient["date_of_birth"])
+        assert [match["patient_id"] for match in result["patients"]] == [patient["patient_id"]]
 
 
 def test_find_patient_lists_the_appointments_of_the_patient():
     appointment = load_data("appointments.json")[0]
     patient = next(p for p in load_data("patients.json") if p["patient_id"] == appointment["patient_id"])
     slot = next(s for s in expected_slots() if s["slot_id"] == appointment["slot_id"])
-    result = STORE.find_patient(name=full_name(patient))
+    result = STORE.find_patient(name=full_name(patient), date_of_birth=patient["date_of_birth"])
     listed = result["patients"][0]["appointments"]
     assert listed == [
         {
@@ -119,14 +120,30 @@ def test_find_patient_lists_the_appointments_of_the_patient():
     ]
 
 
-def test_find_patient_with_unknown_name_returns_an_error_result():
-    result = STORE.find_patient(name="Nobody Unknownperson")
-    assert_error(result, "unknown_patient")
-    assert "Nobody Unknownperson" in result["error"]
+def test_find_patient_returns_the_same_error_whichever_detail_is_wrong():
+    patient, other = load_data("patients.json")[:2]
+    birth = patient["date_of_birth"]
+    wrong_name = STORE.find_patient(name="Nobody Unknownperson", date_of_birth=birth)
+    wrong_birth = STORE.find_patient(name=full_name(patient), date_of_birth="1985-04-13")
+    birth_of_another_patient = STORE.find_patient(name=full_name(patient), date_of_birth=other["date_of_birth"])
+    both_wrong = STORE.find_patient(name="Nobody Unknownperson", date_of_birth="1985-04-13")
+    assert_error(wrong_name, "unknown_patient")
+    assert wrong_name == wrong_birth == birth_of_another_patient == both_wrong
+
+
+def test_find_patient_needs_the_first_name_and_the_last_name():
+    patient = load_data("patients.json")[0]
+    for name in (patient["first_name"], patient["last_name"], f"{patient['first_name']} {patient['first_name']}"):
+        assert_error(STORE.find_patient(name=name, date_of_birth=patient["date_of_birth"]), "unknown_patient")
 
 
 def test_find_patient_with_empty_name_returns_an_error_result():
-    assert_error(STORE.find_patient(name="   "), "invalid_argument")
+    assert_error(STORE.find_patient(name="   ", date_of_birth="1985-04-12"), "invalid_argument")
+
+
+@pytest.mark.parametrize("date_of_birth", ["April 12 1985", "", None])
+def test_find_patient_with_a_wrong_date_format_returns_an_error_result(date_of_birth):
+    assert_error(STORE.find_patient(name="Maria Gonzalez", date_of_birth=date_of_birth), "invalid_date")
 
 
 # List open appointment slots.
@@ -196,7 +213,7 @@ def test_create_patient_adds_a_patient_that_find_patient_returns():
     assert patient["date_of_birth"] == "1990-05-17" and patient["phone"] == "555-0199"
     existing_ids = {item["patient_id"] for item in load_data("patients.json")}
     assert patient["patient_id"] not in existing_ids
-    found = STORE.find_patient(name="ana testcaller")
+    found = STORE.find_patient(name="ana testcaller", date_of_birth=NEW_PATIENT["date_of_birth"])
     assert [match["patient_id"] for match in found["patients"]] == [patient["patient_id"]]
     assert_json_encodable(result)
 
@@ -213,7 +230,7 @@ def test_create_patient_gives_each_new_patient_a_new_id():
     assert first != second
 
 
-def test_create_patient_for_an_existing_patient_returns_the_existing_patient_id():
+def test_create_patient_for_an_existing_patient_names_find_patient_and_no_patient_id():
     patient = load_data("patients.json")[0]
     result = STORE.create_patient(
         first_name=patient["first_name"].upper(),
@@ -222,8 +239,8 @@ def test_create_patient_for_an_existing_patient_returns_the_existing_patient_id(
         phone="555-0100",
     )
     assert_error(result, "patient_exists")
-    assert patient["patient_id"] in result["error"]
-    assert len(STORE.find_patient(name=full_name(patient))["patients"]) == 1
+    assert patient["patient_id"] not in result["error"] and "find_patient" in result["error"]
+    assert len(STORE.find_patient(name=full_name(patient), date_of_birth=patient["date_of_birth"])["patients"]) == 1
 
 
 @pytest.mark.parametrize("field", ["first_name", "last_name", "phone"])
@@ -243,7 +260,7 @@ def test_create_patient_with_a_date_of_birth_after_today_returns_an_error_result
 def test_reset_removes_the_created_patients():
     STORE.create_patient(**NEW_PATIENT)
     STORE.reset()
-    assert_error(STORE.find_patient(name="Ana Testcaller"), "unknown_patient")
+    assert_error(STORE.find_patient(name="Ana Testcaller", date_of_birth=NEW_PATIENT["date_of_birth"]), "unknown_patient")
 
 
 # Book an appointment.
@@ -261,7 +278,7 @@ def test_book_appointment_in_an_open_slot_creates_the_appointment_in_memory():
     assert appointment["reason"] == "Checkup"
     assert_json_encodable(result)
     assert slot_id not in [slot["slot_id"] for slot in STORE.list_open_slots()["slots"]]
-    found = STORE.find_patient(name=full_name(patient))["patients"][0]["appointments"]
+    found = STORE.find_patient(name=full_name(patient), date_of_birth=patient["date_of_birth"])["patients"][0]["appointments"]
     assert [item["appointment_id"] for item in found] == [appointment["appointment_id"]]
 
 
