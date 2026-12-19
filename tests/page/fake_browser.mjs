@@ -168,7 +168,8 @@ export function openPage() {
       page.socket.readyState = 1;
       page.socket.emit("open");
       page.event({ type: "session.started" });
-      page.pass(400);
+      // No greeting comes, so the page accepts messages after the longest wait for a greeting.
+      page.pass(8400);
     },
     // The server sends the speech of a typed message. In the fake browser, one byte is one second of speech.
     async speech(seconds) {

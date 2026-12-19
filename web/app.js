@@ -25,6 +25,8 @@
   const SPEECH_START_MS = 80;          // the level must stay above the start margin this long
   const CALLER_END_HOLD_MS = 600;      // silence that ends a period of caller speech
   const REPLY_END_HOLD_MS = 300;       // silence that ends a period of receptionist speech
+  const GREETING_QUIET_MS = 700;       // silence after the greeting that ends the greeting
+  const GREETING_MAX_WAIT_MS = 8000;   // longest wait for a greeting after the start of the session
   const HEARD_TAIL_MS = 2000;          // GPT-Live writes the transcript of typed speech at most this long after the speech
   const MIC_SETTLE_MS = 200;           // the page ignores the microphone level this long after the microphone opens
   const ICE_WAIT_MS = 2000;            // longest wait for the browser to collect network addresses
@@ -50,6 +52,8 @@
     mode: $("mode"),
     typedForm: $("typed-form"),
     typedText: $("typed-text"),
+    typedSend: $("typed-send"),
+    typedHint: $("typed-hint"),
     replyBar: $("reply-bar"),
     mutedNote: $("muted-note"),
     transcript: $("transcript"),
@@ -369,8 +373,11 @@
   function handleSessionEvent(event) {
     switch (event.type) {
       case "session.started":
-        ui.setStatus(`Connected. The receptionist greets you first. Then ${mode === "type" ? "type a message and press Enter" : "speak normally"}.`, "ok");
-        if (call) call.started = true;
+        ui.setStatus(`Connected. The receptionist greets you first. Then ${mode === "type" ? "your typed messages go out" : "speak normally"}.`, "ok");
+        if (call) {
+          call.started = true;
+          call.startedAt = clockMs();
+        }
         updateTypedBox();
         break;
       case "session.input_transcript.delta":
@@ -456,22 +463,55 @@
     thisCall.typedEndsAt = 0;
   }
 
-  // The page accepts typed text when the session has started and the server can get the text.
-  function canType() {
-    return mode === "type" && call !== null && call.started && !call.ending &&
+  // A typed message can go out when the server can get the text and the greeting is over.
+  function canSend() {
+    return mode === "type" && call !== null && call.started && call.greeted && !call.ending &&
       call.socket !== null && call.socket.readyState === WebSocket.OPEN;
   }
 
+  // The line under the text box says what happens now.
+  function typedHint() {
+    if (call === null) return ["Press Start call. You can already type your first message.", "idle"];
+    if (call.ending) return ["The call is ending.", "idle"];
+    if (call.waitingTexts.length > 0) {
+      return [`Waiting for the end of the greeting. Then your message goes out: "${call.waitingTexts.join('", "')}"`, "wait"];
+    }
+    if (!call.started) return ["Connecting. You can already type and send your first message.", "wait"];
+    if (!call.greeted) return ["The receptionist is greeting you. You can already type and send your first message.", "wait"];
+    if (call.caller.speaking || call.audioContext.currentTime < call.typedEndsAt) return ["The receptionist is listening to your message.", "wait"];
+    return ["Press Enter or Send.", "idle"];
+  }
+
+  // The text box always accepts text. sample() calls the function often, so the function changes the page only for a new text.
   function updateTypedBox() {
-    const wasDisabled = elements.typedText.disabled;
-    elements.typedText.disabled = !canType();
-    if (wasDisabled && canType()) elements.typedText.focus();
+    elements.typedSend.disabled = call === null || call.ending;
+    const [text, tone] = typedHint();
+    if (elements.typedHint.textContent !== text) elements.typedHint.textContent = text;
+    elements.typedHint.dataset.tone = tone;
+  }
+
+  // The greeting is over after GREETING_QUIET_MS of silence, or GREETING_MAX_WAIT_MS after the start without a greeting.
+  function checkGreeting(now) {
+    if (call.greeted || !call.started) return;
+    if (call.receptionist.speaking) call.greetingEndedAt = Infinity;
+    else if (call.greetingEndedAt === Infinity) call.greetingEndedAt = now;
+    const over = call.greetingEndedAt === null ? now - call.startedAt >= GREETING_MAX_WAIT_MS : now - call.greetingEndedAt >= GREETING_QUIET_MS;
+    if (over) call.greeted = true;
+  }
+
+  function sendWaitingTexts() {
+    while (canSend() && call.waitingTexts.length > 0) {
+      const text = call.waitingTexts.shift();
+      sendToServer({ type: "caller.text", time_ms: clockMs(), text });
+      ui.addTranscript("caller", text, true);
+    }
   }
 
   function setMode(nextMode) {
     mode = nextMode;
     ui.setMode(mode);
     updateTypedBox();
+    if (mode === "type") elements.typedText.focus();
   }
 
   async function switchMode() {
@@ -501,7 +541,7 @@
     closeMicrophone(thisCall);
     thisCall.caller = makeSpeechDetector("caller", CALLER_END_HOLD_MS);
     setMode("type");
-    if (thisCall.started) ui.setStatus("The microphone is off. Type a message and press Enter.", "ok");
+    if (thisCall.started) ui.setStatus("The microphone is off. Type a message and press Enter or Send.", "ok");
     await thisCall.sender.replaceTrack(thisCall.typedOutput.stream.getAudioTracks()[0]);
   }
 
@@ -525,14 +565,17 @@
     await thisCall.sender.replaceTrack(microphone.getAudioTracks()[0]);
   }
 
-  // Sends the typed message. The server answers with the speech of the message.
+  // Enter and the button "Send" send the typed message. The server answers with the speech of the message.
+  // A message before the end of the greeting waits, so the message does not interrupt the greeting.
   function sendTypedText(event) {
     event.preventDefault();
     const text = elements.typedText.value.trim();
-    if (!text || !canType()) return;
-    sendToServer({ type: "caller.text", time_ms: clockMs(), text });
-    ui.addTranscript("caller", text, true);
+    if (!text || call === null || call.ending) return;
+    call.waitingTexts.push(text);
     elements.typedText.value = "";
+    sendWaitingTexts();
+    updateTypedBox();
+    elements.typedText.focus();
   }
 
   function updateMute() {
@@ -566,6 +609,10 @@
       call.interrupted = true;
     }
     updateMute();
+
+    checkGreeting(now);
+    sendWaitingTexts();
+    if (mode === "type") updateTypedBox();
 
     call.micDisplay = call.caller.displayLevel(micLevel);
     call.replyDisplay = call.receptionist.displayLevel(replyLevel);
@@ -638,6 +685,10 @@
       receptionist: makeSpeechDetector("receptionist", REPLY_END_HOLD_MS),
       interrupted: false,
       started: false,
+      startedAt: 0,
+      greeted: false,
+      greetingEndedAt: null,  // null before the greeting, Infinity while the receptionist speaks
+      waitingTexts: [],       // typed messages that wait for the end of the greeting
       lastLevelSent: 0,
       micDisplay: 0,
       replyDisplay: 0,

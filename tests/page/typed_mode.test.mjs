@@ -105,21 +105,23 @@ test("enter with an empty box sends nothing", async () => {
   assert.deepEqual(page.transcript(), []);
 });
 
-test("before the session starts and after the call, the box is off and the text stays in the box", async () => {
+test("before the call, the text stays in the box. A message before the end of the greeting waits", async () => {
   const page = openPage();
   await page.press("mode");
-  assert.equal(page.elements["typed-text"].disabled, true);
-  await page.press("start");
-  assert.equal(page.elements["typed-text"].disabled, true);
   page.typeAndPressEnter("Hello");
   assert.equal(page.elements["typed-text"].value, "Hello");
-  assert.deepEqual(page.transcript(), []);
+  await page.press("start");
+  page.typeAndPressEnter("Hello");
   page.socket.readyState = 1;
   page.socket.emit("open");
   page.event({ type: "session.started" });
-  assert.equal(page.elements["typed-text"].disabled, false);
-  page.event({ type: "session.closed", reason: "close_requested" });
-  assert.equal(page.elements["typed-text"].disabled, true);
+  page.pass(200);
+  page.replyLevel = LOUD;
+  page.pass(2000);
+  assert.deepEqual(page.transcript(), []);
+  page.replyLevel = 0;
+  page.pass(1500);
+  assert.deepEqual(page.transcript(), [["caller", "Hello"]]);
 });
 
 test("each typed message is one transcript entry, also after a short reply", async () => {
