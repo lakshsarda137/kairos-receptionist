@@ -48,6 +48,7 @@ def get_tools() -> list[Tool]:
             ),
             access=READ,
             function=tools.check_referral,
+            needs_next_step=True,
         ),
         Tool(
             name="find_series_slots",
@@ -74,6 +75,7 @@ def get_tools() -> list[Tool]:
             ),
             access=READ,
             function=tools.find_series_slots,
+            needs_next_step=True,
         ),
         Tool(
             name="book_visit_series",

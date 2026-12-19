@@ -28,6 +28,7 @@ from receptionist import clock
 from receptionist import sector as sector_module
 from receptionist import workflows as workflows_module
 from receptionist.backend import BackendResult, ToolCall
+from receptionist.direct_results import LOOKUP_INTRO
 from receptionist.events import call_listeners, speech_edge
 from receptionist.listeners import load_listeners
 from receptionist.pending_writes import CONFIRMATION_REQUIRED, CONFIRMATION_STILL_REQUIRED
@@ -216,6 +217,11 @@ class FakeBackend:
         ]
 
 
+def outputs_of(call, tool_name):
+    """Return every result of the tool in the call, also a result that the server sent without a follow-up request."""
+    return [entry["result"] for entry in delegation._state(call).tool_history if entry["tool"] == tool_name]
+
+
 class FakeConnection:
     """Replaces the sideband connection. Records each message that a listener sends to GPT-Live."""
 
@@ -307,7 +313,8 @@ READING = f"{PATIENT['first_name']}, the first open time, for a cleaning. Shall 
 async def first_booking_request(call, backend, delegation_id="item_1"):
     """The caller asks for a booking. The backend model requests the booking at once. The listener stores the write."""
     backend.add(
-        task_calls("book_appointment", ("find_patient", IDENTITY), ("list_open_slots", {})),
+        task_calls("book_appointment", ("find_patient", IDENTITY)),
+        # No tool result of the call lists the slot, so the backend model writes the question (receptionist/direct_results.py).
         calls(("book_appointment", BOOKING)),
         say(READING),
     )
@@ -346,13 +353,12 @@ async def test_create_patient_does_not_run_at_the_first_request_and_runs_after_a
     await start(call)
     backend.add(
         task_calls("book_appointment", ("create_patient", NEW_PATIENT)),
-        say(NEW_PATIENT_READING),
     )
     await feed(call, receptionist("Hello, how can I help?"), caller("I'm a new patient, Ana Testcaller. Book a cleaning."))
     await feed(call, delegation_created("item_1"))
     await settle(call)
 
-    stored = backend.results_of("create_patient")
+    stored = outputs_of(call, "create_patient")
     assert len(stored) == 1 and stored[0]["error_code"] == CONFIRMATION_REQUIRED
     assert dental_tools.STORE.find_patient("Ana Testcaller", NEW_PATIENT["date_of_birth"])["error_code"] == "unknown_patient"
     assert delegation.pending_write(call).tool_name == "create_patient"
@@ -362,7 +368,7 @@ async def test_create_patient_does_not_run_at_the_first_request_and_runs_after_a
     await feed(call, delegation_created("item_2"))
     await settle(call)
 
-    created = backend.results_of("create_patient")[-1]
+    created = outputs_of(call, "create_patient")[-1]
     assert created["ok"] is True
     found = dental_tools.STORE.find_patient("Ana Testcaller", NEW_PATIENT["date_of_birth"])
     assert [match["patient_id"] for match in found["patients"]] == [created["patient"]["patient_id"]]
@@ -379,11 +385,11 @@ async def test_a_repeated_identical_request_after_new_caller_speech_runs_the_wri
     await settle(call)
 
     assert not slot_is_open(FIRST_SLOT)
-    booked = backend.results_of("book_appointment")[-1]
+    booked = outputs_of(call, "book_appointment")[-1]
     assert booked["ok"] is True and booked["appointment"]["slot_id"] == FIRST_SLOT
     assert delegation.pending_write(call) is None
     # The prompt of the second delegation names the stored write, so the backend model can repeat the request at once.
-    second_prompt = backend.requests[-2]["prompt"]
+    second_prompt = backend.requests[-1]["prompt"]
     assert "book_appointment" in second_prompt and FIRST_SLOT in second_prompt
 
 
@@ -468,7 +474,7 @@ async def test_a_changed_request_discards_the_stored_write_and_cancels_running_b
     assert call.sideband.results_for("item_2") == []
     # office_questions only reads data, so the runner sends the tool result without a second backend request.
     [result] = [message["content"] for message in call.sideband.results_for("item_3")]
-    assert result.startswith(delegation.DIRECT_RESULT_INTRO + " Result of get_office_info: ")
+    assert result.startswith(LOOKUP_INTRO + " Result of get_office_info: ")
     assert slot_is_open(FIRST_SLOT)
     records = read_records(call_log.log_path(call))
     assert [record["delegation_id"] for record in records if record["record"] == "delegation_cancelled"] == ["item_2"]
@@ -644,7 +650,7 @@ async def test_several_plain_tool_calls_in_one_response_run_at_the_same_time(bac
     assert len(backend.requests) == 1
     [result] = [message["content"] for message in call.sideband.results_for("item_1")]
     assert result == " ".join([
-        delegation.DIRECT_RESULT_INTRO,
+        LOOKUP_INTRO,
         'Result of first: {"tool": "first"}',
         'Result of second: {"tool": "second"}',
     ])
@@ -842,7 +848,8 @@ async def test_a_booking_call_through_the_server_listeners_logs_the_delegation_e
 
     await call_listeners(listeners, "on_call_start", call)
     fake.add(
-        task_calls("book_appointment", ("find_patient", IDENTITY), ("list_open_slots", {})),
+        task_calls("book_appointment", ("find_patient", IDENTITY)),
+        # No tool result of the call lists the slot, so the backend model writes the question (receptionist/direct_results.py).
         calls(("book_appointment", BOOKING)),
         say(READING),
     )
@@ -898,8 +905,8 @@ async def test_a_free_time_question_gets_the_slot_list_without_a_second_backend_
     # One request. No request only chooses a task, and no request writes the reply.
     assert [request["kind"] for request in backend.requests] == ["respond"]
     [result] = [message["content"] for message in call.sideband.results_for("item_1")]
-    assert result.startswith(delegation.DIRECT_RESULT_INTRO + " Result of list_open_slots: ")
-    assert "Tuesday, December 15, 2026 at 8:30 AM" in result
+    assert result.startswith(LOOKUP_INTRO + " Result of list_open_slots: ")
+    assert '"Tuesday, December 15, 2026": "8:30 AM ' in result
     assert "slot_id" not in result and "slot-" not in result
     records = read_records(call_log.log_path(call))
     [direct] = [record for record in records if record["record"] == "delegation_direct_result"]
@@ -919,17 +926,6 @@ async def test_a_failed_lookup_lets_the_backend_model_write_the_reply(backend):
 
     assert backend.requests[-1]["kind"] == "results"
     assert [message["content"] for message in call.sideband.results_for("item_1")] == ["Which date do you mean?"]
-
-
-async def test_a_workflow_with_a_write_tool_never_gets_a_direct_result(backend):
-    """book_appointment has write tools, so the backend model writes the reply after a lookup."""
-    backend.add(task_calls("book_appointment", ("list_open_slots", {"date": "2026-12-15"})), say("I have eight thirty."))
-    call = make_call()
-    await start(call)
-    await feed(call, caller("I'd like to book a cleaning next Tuesday."), delegation_created("item_1"))
-    await settle(call)
-
-    assert [message["content"] for message in call.sideband.results_for("item_1")] == ["I have eight thirty."]
 
 
 # ---------------------------------------------------------------- tool results for the whole call
@@ -1002,7 +998,8 @@ async def test_speech_before_the_confirmation_question_is_not_the_reading(backen
     """The receptionist says "One moment." and the caller says yes while the backend model still writes the question."""
     blocked = Block()
     backend.add(
-        task_calls("book_appointment", ("find_patient", IDENTITY), ("list_open_slots", {})),
+        task_calls("book_appointment", ("find_patient", IDENTITY)),
+        # No tool result of the call lists the slot, so the backend model writes the question (receptionist/direct_results.py).
         calls(("book_appointment", BOOKING)),
         blocked,
         # Delegation item_2 runs while delegation item_1 waits at the block.
@@ -1113,7 +1110,6 @@ async def test_a_pending_write_leaves_the_stored_write_result_out_of_the_earlier
     assert CONFIRMATION_STILL_REQUIRED not in prompt
     # The other earlier results stay.
     assert '"tool": "find_patient"' in prompt
-    assert '"tool": "list_open_slots"' in prompt
 
 
 async def test_after_the_write_ran_the_earlier_results_have_every_result(backend):

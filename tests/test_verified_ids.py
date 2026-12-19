@@ -13,7 +13,7 @@ from sectors.dental import tools as dental_tools
 from tests.test_delegation import (  # noqa: F401  (the fixtures run for each test of this file)
     BOOKING, FIRST_SLOT, IDENTITY, NEW_PATIENT, NEW_PATIENT_READING, PATIENT, READING, SECOND_SLOT,
     backend, block_network, call_log, caller, calls, delegation, delegation_created, feed, fresh_dental_data,
-    load_data, log_folder, make_call, read_records, receptionist, say, settle, short_transcript_wait, slot_is_open, start, task_calls,
+    load_data, log_folder, make_call, outputs_of, read_records, receptionist, say, settle, short_transcript_wait, slot_is_open, start, task_calls,
 )
 
 APPOINTMENT = next(item for item in load_data("appointments.json") if item["patient_id"] == PATIENT["patient_id"])
@@ -133,12 +133,12 @@ async def test_a_verified_caller_cancels_the_own_appointment_and_no_other_appoin
     other = ("cancel_appointment", {"appointment_id": OTHER_APPOINTMENT["appointment_id"]})
     await delegate(
         call, backend, 1, "Cancel my appointment.", task_calls("reschedule_or_cancel", ("find_patient", IDENTITY)),
-        calls(other), calls(own), say(READING),
+        calls(other), calls(own),
     )
-    assert [result["error_code"] for result in backend.results_of("cancel_appointment")] == [ID_NOT_VERIFIED, CONFIRMATION_REQUIRED]
+    assert [result["error_code"] for result in outputs_of(call, "cancel_appointment")] == [ID_NOT_VERIFIED, CONFIRMATION_REQUIRED]
     await feed(call, receptionist(READING))
-    await delegate(call, backend, 2, "Yes, please.", calls(own), say("The appointment is cancelled."))
-    assert backend.results_of("cancel_appointment")[-1]["ok"] is True
+    await delegate(call, backend, 2, "Yes, please.", calls(own))
+    assert outputs_of(call, "cancel_appointment")[-1]["ok"] is True
     assert appointment_ids() == [OTHER_APPOINTMENT["appointment_id"]]
 
 
@@ -164,21 +164,21 @@ async def test_an_id_in_the_same_response_as_find_patient_is_refused(backend):
 async def test_a_new_patient_books_and_then_cancels_in_the_same_call(backend):
     call = await new_call()
     create = ("create_patient", NEW_PATIENT)
-    await delegate(call, backend, 1, "I'm a new patient.", task_calls("book_appointment", create), say(NEW_PATIENT_READING))
+    await delegate(call, backend, 1, "I'm a new patient.", task_calls("book_appointment", create))
     await feed(call, receptionist(NEW_PATIENT_READING))
     await delegate(call, backend, 2, "Yes.", calls(create), say("Which time?"))
-    patient_id = backend.results_of("create_patient")[-1]["patient"]["patient_id"]
+    patient_id = outputs_of(call, "create_patient")[-1]["patient"]["patient_id"]
 
     book = ("book_appointment", {"patient_id": patient_id, "slot_id": SECOND_SLOT})
     await feed(call, receptionist("Which time?"))
     await delegate(call, backend, 3, "The second time.", calls(book), say(READING))
     await feed(call, receptionist(READING))
-    await delegate(call, backend, 4, "Yes.", calls(book), say("You're booked."))
-    booked = backend.results_of("book_appointment")[-1]
+    await delegate(call, backend, 4, "Yes.", calls(book))
+    booked = outputs_of(call, "book_appointment")[-1]
     assert booked["ok"] is True
 
     # The server verified the new appointment ID when the server booked the appointment for the verified patient.
     cancel = ("cancel_appointment", {"appointment_id": booked["appointment"]["appointment_id"]})
     await feed(call, receptionist("You're booked."))
     await delegate(call, backend, 5, "Cancel the visit.", task_calls("reschedule_or_cancel", cancel), say(READING))
-    assert backend.results_of("cancel_appointment")[-1]["error_code"] == CONFIRMATION_REQUIRED
+    assert outputs_of(call, "cancel_appointment")[-1]["error_code"] == CONFIRMATION_REQUIRED

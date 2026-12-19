@@ -543,6 +543,7 @@ def office_tools(store: OfficeStore) -> list[Tool]:
             access=READ,
             function=store.find_patient,
             verifies_identity=True,
+            needs_next_step=True,
         ),
         Tool(
             name="create_patient",
@@ -563,6 +564,7 @@ def office_tools(store: OfficeStore) -> list[Tool]:
             access=WRITE,
             function=store.create_patient,
             verifies_identity=True,
+            needs_next_step=True,
         ),
         Tool(
             name="list_open_slots",

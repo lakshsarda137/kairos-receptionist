@@ -262,6 +262,7 @@ def waiting_result(tool_name: str, arguments: Mapping[str, Any], caller_reply: s
     return {
         "ok": False,
         "error_code": CONFIRMATION_STILL_REQUIRED,
+        "caller_reply": caller_reply,
         "stored_write": {"tool": tool_name, "arguments": dict(arguments)},
         "error": f"The server did not run {tool_name}. {problem}",
     }

@@ -51,13 +51,12 @@ Steps for one delegation
 6. The runner sends the reply text of the backend model to GPT-Live with session.commentary.append
    and the original delegation ID. The runner then calls delays.tool_result_sent(call, delegation_id).
 
-Direct results for lookups
---------------------------
-In a workflow whose tools only read data, such as office_questions, the runner skips the second
-backend request. After the tools run, the runner sends the tool results to GPT-Live as text, and
-GPT-Live says the answer in GPT-Live's own words. receptionist/tool_text.py removes the ID fields and
-writes each date with the weekday name. The runner uses the second backend request when the workflow
-has a write tool, when a tool fails, or when the backend model calls no tool.
+Direct results
+--------------
+After the tools run, the runner sends the tool results to GPT-Live as text, and GPT-Live says the answer in
+GPT-Live's own words. The rule is the same for every workflow. receptionist/direct_results.py writes the text and
+lists the cases in which the backend model must continue, for example after an error. The runner then sends
+the tool results to the backend model.
 
 The reason of an old appointment
 --------------------------------
@@ -83,10 +82,11 @@ from typing import Awaitable, Sequence
 
 from receptionist import workflows
 from receptionist.backend import BackendClient, BackendResult, Message, ToolCall, ToolResult, create_backend_client
+from receptionist.direct_results import direct_text
 from receptionist.listeners import delays
 from receptionist.listeners.call_log import write_record
 from receptionist.listeners.transcript import read_transcript
-from receptionist.tool_text import MAX_CONTENT_CHARACTERS, result_text, split_content, without_appointment_reasons
+from receptionist.tool_text import MAX_CONTENT_CHARACTERS, split_content, without_appointment_reasons
 from receptionist.pending_writes import (
     CONFIRMATION_REQUIRED,
     CONFIRMATION_STILL_REQUIRED,
@@ -174,7 +174,6 @@ NO_ANSWER_TEXT = (
     "Offer to give the staff a message."
 )
 NO_SPEECH_TEXT = "The server has no caller speech for the request. Ask the caller to say the request again."
-DIRECT_RESULT_INTRO = "Office system data for the caller's open questions."
 
 
 def _check_task_argument(loaded: WorkflowSet) -> None:
@@ -550,24 +549,6 @@ async def run_tool_calls(
     return list(await asyncio.gather(*jobs))
 
 
-def direct_result_text(selected: SelectedWorkflow, tool_calls: Sequence[ToolCall], tool_results: Sequence[ToolResult]) -> str | None:
-    """Return the text of the tool results for GPT-Live, or None when the backend model must write the reply.
-
-    The runner sends the tool results directly only in a workflow whose tools only read data. Every tool
-    call must have a result without an error.
-    """
-    if any(tool.is_write for tool in selected.tools):
-        return None
-    pairs = [(tool_call, tool_result) for tool_call, tool_result in zip(tool_calls, tool_results)]
-    if not pairs:
-        return None
-    for _, tool_result in pairs:
-        output = tool_result.output
-        if tool_result.is_error or (isinstance(output, dict) and output.get("ok") is False):
-            return None
-    return " ".join([DIRECT_RESULT_INTRO] + [result_text(tool_call.name, tool_result.output) for tool_call, tool_result in pairs])
-
-
 # ---------------------------------------------------------------- one delegation
 
 
@@ -598,15 +579,17 @@ async def _answer(call, state: _CallState, delegation_id: str, number: int) -> s
         selected = workflow_set.select(name)
         tool_calls = _without_task(result.tool_calls)
         tool_results = await run_tool_calls(call, state, delegation_id, number, tool_calls, all_tools)
+        earlier = list(state.tool_history)
         _remember_tool_results(state, tool_calls, tool_results)
-        direct = direct_result_text(selected, tool_calls, tool_results)
+        backend_results = _results_for_backend(selected, tool_results)
+        direct = direct_text(all_tools, tool_calls, backend_results, earlier)
         if direct is not None:
             write_record(
                 call, "delegation_direct_result", delegation_id=delegation_id, workflow=selected.name,
                 tools=[tool_call.name for tool_call in tool_calls],
             )
             return direct
-        request = client.send_tool_results(result, _results_for_backend(selected, tool_results))
+        request = client.send_tool_results(result, backend_results)
         result = await _request(call, delegation_id, selected.name, request)
     write_record(call, "delegation_error", delegation_id=delegation_id, error=f"more than {MAX_BACKEND_ROUNDS} backend rounds")
     return result.text
