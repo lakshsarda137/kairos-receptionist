@@ -2,7 +2,8 @@
 
 A workflow file describes one task of the receptionist, for example booking an appointment.
 The server reads every workflow file once, when the server starts.
-For each backend request, the server gives the backend model the prompt of one workflow and the tools of the same workflow.
+The first backend request of a call has the names of all workflows and all tools. The backend model names the workflow and calls the tools in the same response.
+Each later request has the prompt of the current workflow and all tools. When the backend model calls a tool of another workflow, the server changes the workflow.
 
 The code that reads the workflow files is in `receptionist/workflows.py`.
 The tests for the code are in `tests/test_workflows.py`.

@@ -18,7 +18,7 @@ import pytest
 
 from receptionist.settings import PROJECT_FOLDER
 from replay import fakes, read_saved_call, replay_call
-from replay.saved_call import RecordedDelegation, RecordedResponse
+from replay.saved_call import RecordedDelegation, RecordedResponse, RecordedToolCall, without_selection
 
 REPLAY_FOLDER = Path(os.environ.get("REPLAY_FOLDER") or PROJECT_FOLDER / "saved_calls")
 REPLAY_SPEED = float(os.environ.get("REPLAY_SPEED") or 40)
@@ -33,9 +33,7 @@ TOOLS_NOT_RUN_NOW = {
     # The caller said "Great. Thank you. Bye", which is not a clear agreement.
     "item_EvOGYHPuLlrCrKjNhlzR8": ["book_appointment"],
     "item_EvPC9sPMzwb9PsEI1kkCh": ["book_appointment"],
-    # An earlier delegation of the call changed the workflow 4 times. The replay changes the workflow once and stays in
-    # office_questions. The saved backend responses of the next two delegations call tools of book_appointment.
-    "item_EvPlJCOIgOnlFUOpmTlap": ["find_patient"],
+    # The caller asked "When did I say it's a cleaning and an exam", which is not a clear agreement.
     "item_EvPlm7Ka4QG6HbeTvXjlE": ["book_appointment"],
     # The caller gave a name and no date of birth, so find_patient returned an error and verified no patient ID.
     # The server refuses the saved patient ID (receptionist/verified_ids.py).
@@ -159,9 +157,17 @@ async def test_saved_arguments_reach_the_tool_and_the_new_log(tmp_path):
     for record in backend_records:
         assert len(record["tool_arguments"]) == len(record["tool_calls"])
     first = backend_records[0]
-    assert dict(zip(first["tool_calls"], first["tool_arguments"])) == {
-        "get_office_info": {"topic": "hours"}, "choose_workflow": {"workflow": "office_questions"},
-    }
+    # The replay leaves out the saved call of choose_workflow, because the server has no such tool now.
+    assert dict(zip(first["tool_calls"], first["tool_arguments"])) == {"get_office_info": {"topic": "hours"}}
+
+
+def test_a_saved_response_that_only_chose_a_task_is_left_out():
+    def response(*names):
+        return RecordedResponse(step="first", tool_calls=[RecordedToolCall(name=name, arguments={}) for name in names])
+
+    saved = RecordedDelegation(delegation_id="item_1", responses=[response("choose_workflow"), response("choose_workflow", "find_patient"), response()])
+    kept = without_selection({"item_1": saved})["item_1"].responses
+    assert [[tool_call.name for tool_call in item.tool_calls] for item in kept] == [["find_patient"], []]
 
 
 def test_network_block_refuses_another_computer():

@@ -238,10 +238,12 @@ def test_load_tools_and_load_workflows_use_the_current_sector(name, monkeypatch)
 
 
 @pytest.mark.parametrize("name", SECTOR_NAMES)
-def test_no_sector_tool_has_the_name_of_the_workflow_selection_tool(name):
-    from receptionist.listeners.delegation import SELECTION_TOOL_NAME
+def test_no_sector_tool_has_the_task_argument(name):
+    """The delegation runner adds the argument "task" to each tool of the first request."""
+    from receptionist.listeners.delegation import TASK_ARGUMENT
 
-    assert SELECTION_TOOL_NAME not in load_tools(load_sector(name).tool_adapter).names()
+    for tool in load_tools(load_sector(name).tool_adapter):
+        assert TASK_ARGUMENT not in tool.parameters["properties"]
 
 
 def test_the_session_config_has_the_greeting_and_the_prompts_of_the_sector():

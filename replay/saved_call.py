@@ -35,11 +35,11 @@ arguments and lists the tool in the report.
 from __future__ import annotations
 
 import json
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Any
 
-# The name of the workflow selection tool of the delegation runner, as the saved logs show the name.
+# The name of the workflow selection tool in logs from before 19 December 2026. The server no longer has the tool.
 SELECTION_TOOL = "choose_workflow"
 
 INPUT_RECORDS = ("session_event", "audio_measurement")
@@ -140,6 +140,22 @@ def _close_open_calls(delegation: RecordedDelegation) -> None:
         if tool_call.name == SELECTION_TOOL and tool_call.arguments is None and delegation.workflow is not None:
             tool_call.arguments = {"workflow": delegation.workflow}
     delegation._open_calls = []
+
+
+def without_selection(delegations: dict[str, RecordedDelegation]) -> dict[str, RecordedDelegation]:
+    """Return the delegations without the choose_workflow calls. The server code has no tool choose_workflow now.
+
+    A saved response that only called choose_workflow is left out, because the server no longer sends the request.
+    """
+    result = {}
+    for delegation_id, delegation in delegations.items():
+        responses = []
+        for response in delegation.responses:
+            kept = [tool_call for tool_call in response.tool_calls if tool_call.name != SELECTION_TOOL]
+            if kept or not response.tool_calls:
+                responses.append(replace(response, tool_calls=kept))
+        result[delegation_id] = replace(delegation, responses=responses)
+    return result
 
 
 def read_saved_call(path: str | Path) -> SavedCall:

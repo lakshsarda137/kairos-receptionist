@@ -13,7 +13,7 @@ from sectors.dental import tools as dental_tools
 from tests.test_delegation import (  # noqa: F401  (the fixtures run for each test of this file)
     BOOKING, FIRST_SLOT, IDENTITY, NEW_PATIENT, NEW_PATIENT_READING, PATIENT, READING, SECOND_SLOT,
     backend, block_network, call_log, caller, calls, delegation, delegation_created, feed, fresh_dental_data,
-    load_data, log_folder, make_call, read_records, receptionist, say, select, settle, short_transcript_wait, slot_is_open, start,
+    load_data, log_folder, make_call, read_records, receptionist, say, settle, short_transcript_wait, slot_is_open, start, task_calls,
 )
 
 APPOINTMENT = next(item for item in load_data("appointments.json") if item["patient_id"] == PATIENT["patient_id"])
@@ -97,7 +97,7 @@ def appointment_ids():
 ])
 async def test_a_write_with_an_unverified_id_is_refused_and_not_stored(backend, workflow, tool_name, arguments):
     call = await new_call()
-    await delegate(call, backend, 1, "Change the appointment.", select(workflow), calls((tool_name, arguments)), say("What is your date of birth?"))
+    await delegate(call, backend, 1, "Change the appointment.", task_calls(workflow, (tool_name, arguments)), say("What is your date of birth?"))
 
     [result] = backend.results_of(tool_name)
     assert result["ok"] is False and result["error_code"] == ID_NOT_VERIFIED
@@ -110,8 +110,7 @@ async def test_a_write_with_an_unverified_id_is_refused_and_not_stored(backend, 
 async def test_the_refusal_is_the_same_for_a_known_id_and_an_unknown_id(backend):
     call = await new_call()
     await delegate(
-        call, backend, 1, "Cancel the appointment.", select("reschedule_or_cancel"),
-        calls(("cancel_appointment", {"appointment_id": APPOINTMENT["appointment_id"]})),
+        call, backend, 1, "Cancel the appointment.", task_calls("reschedule_or_cancel", ("cancel_appointment", {"appointment_id": APPOINTMENT["appointment_id"]})),
         calls(("cancel_appointment", {"appointment_id": "appointment-999"})), say("What is your date of birth?"),
     )
     known, unknown = backend.results_of("cancel_appointment")
@@ -121,8 +120,7 @@ async def test_the_refusal_is_the_same_for_a_known_id_and_an_unknown_id(backend)
 async def test_the_name_with_a_wrong_date_of_birth_verifies_nothing(backend):
     call = await new_call()
     await delegate(
-        call, backend, 1, "Cancel the appointment of Maria Gonzalez.", select("reschedule_or_cancel"),
-        calls(("find_patient", {**IDENTITY, "date_of_birth": "1985-04-13"})),
+        call, backend, 1, "Cancel the appointment of Maria Gonzalez.", task_calls("reschedule_or_cancel", ("find_patient", {**IDENTITY, "date_of_birth": "1985-04-13"})),
         calls(("cancel_appointment", {"appointment_id": APPOINTMENT["appointment_id"]})), say("I found no record."),
     )
     assert backend.results_of("find_patient")[0]["error_code"] == "unknown_patient"
@@ -134,7 +132,7 @@ async def test_a_verified_caller_cancels_the_own_appointment_and_no_other_appoin
     own = ("cancel_appointment", {"appointment_id": APPOINTMENT["appointment_id"]})
     other = ("cancel_appointment", {"appointment_id": OTHER_APPOINTMENT["appointment_id"]})
     await delegate(
-        call, backend, 1, "Cancel my appointment.", select("reschedule_or_cancel"), calls(("find_patient", IDENTITY)),
+        call, backend, 1, "Cancel my appointment.", task_calls("reschedule_or_cancel", ("find_patient", IDENTITY)),
         calls(other), calls(own), say(READING),
     )
     assert [result["error_code"] for result in backend.results_of("cancel_appointment")] == [ID_NOT_VERIFIED, CONFIRMATION_REQUIRED]
@@ -146,11 +144,10 @@ async def test_a_verified_caller_cancels_the_own_appointment_and_no_other_appoin
 
 async def test_an_id_verified_in_one_call_is_refused_in_another_call(backend):
     first = await new_call("live_test_1")
-    await delegate(first, backend, 1, "Cancel my appointment.", select("reschedule_or_cancel"), calls(("find_patient", IDENTITY)), say("Cancel it?"))
+    await delegate(first, backend, 1, "Cancel my appointment.", task_calls("reschedule_or_cancel", ("find_patient", IDENTITY)), say("Cancel it?"))
     second = await new_call("live_test_2")
     await delegate(
-        second, backend, 2, "Cancel the appointment.", select("reschedule_or_cancel"),
-        calls(("cancel_appointment", {"appointment_id": APPOINTMENT["appointment_id"]})), say("What is your name?"),
+        second, backend, 2, "Cancel the appointment.", task_calls("reschedule_or_cancel", ("cancel_appointment", {"appointment_id": APPOINTMENT["appointment_id"]})), say("What is your name?"),
     )
     assert backend.results_of("cancel_appointment")[0]["error_code"] == ID_NOT_VERIFIED
 
@@ -159,8 +156,7 @@ async def test_an_id_in_the_same_response_as_find_patient_is_refused(backend):
     """The backend model cannot know the ID before the result of find_patient, so the ID is a guess."""
     call = await new_call()
     await delegate(
-        call, backend, 1, "Book a cleaning.", select("book_appointment"),
-        calls(("find_patient", IDENTITY), ("book_appointment", BOOKING)), say("Which day?"),
+        call, backend, 1, "Book a cleaning.", task_calls("book_appointment", ("find_patient", IDENTITY), ("book_appointment", BOOKING)), say("Which day?"),
     )
     assert backend.results_of("book_appointment")[0]["error_code"] == ID_NOT_VERIFIED
 
@@ -168,7 +164,7 @@ async def test_an_id_in_the_same_response_as_find_patient_is_refused(backend):
 async def test_a_new_patient_books_and_then_cancels_in_the_same_call(backend):
     call = await new_call()
     create = ("create_patient", NEW_PATIENT)
-    await delegate(call, backend, 1, "I'm a new patient.", select("book_appointment"), calls(create), say(NEW_PATIENT_READING))
+    await delegate(call, backend, 1, "I'm a new patient.", task_calls("book_appointment", create), say(NEW_PATIENT_READING))
     await feed(call, receptionist(NEW_PATIENT_READING))
     await delegate(call, backend, 2, "Yes.", calls(create), say("Which time?"))
     patient_id = backend.results_of("create_patient")[-1]["patient"]["patient_id"]
@@ -184,5 +180,5 @@ async def test_a_new_patient_books_and_then_cancels_in_the_same_call(backend):
     # The server verified the new appointment ID when the server booked the appointment for the verified patient.
     cancel = ("cancel_appointment", {"appointment_id": booked["appointment"]["appointment_id"]})
     await feed(call, receptionist("You're booked."))
-    await delegate(call, backend, 5, "Cancel the visit.", select("reschedule_or_cancel"), calls(cancel), say(READING))
+    await delegate(call, backend, 5, "Cancel the visit.", task_calls("reschedule_or_cancel", cancel), say(READING))
     assert backend.results_of("cancel_appointment")[-1]["error_code"] == CONFIRMATION_REQUIRED

@@ -29,25 +29,21 @@ Steps for one delegation
    sideband.py waits for each listener, so the backend work runs in the task and not in the listener call.
 2. The task reads the stored transcript. The task waits up to TRANSCRIPT_WAIT_SECONDS for new caller
    text, because GPT-Live can send a delegation event before the transcript delta of the last caller words.
-3. The first delegation of a call sends one first request: the backend model gets the first prompt,
-   the tools of every workflow and choose_workflow. The first prompt lists the workflow names, the
-   first line of each workflow prompt and the tools of each workflow. The backend model calls
-   choose_workflow and, in the same response, the tools that the task needs now. The runner runs only
-   the tools of the chosen workflow. A follow-up request gets the prompt and the tools of the chosen
-   workflow. When the response has tool calls but no choose_workflow call, and no single workflow has
-   every called tool, the runner sends the older selection request with choose_workflow alone.
-   This first request breaks PRD latency requirement 4 ("only the tools of the current workflow")
-   for the first delegation of each call. The first request saves one backend request.
-4. A later delegation gets the prompt and the tools of the current workflow, plus choose_workflow.
-   The workflow prompt ends with the tool calls and the tool results of the earlier delegations of
+3. The backend model gets every tool of every workflow in each request. No request only chooses a workflow.
+   In the first request of a call, each tool has the required argument "task" with the names of the workflows that
+   have the tool. The first prompt lists the workflows. The server reads "task" and starts the workflow.
+   A later request gets the prompt of the current workflow and the tools without "task".
+   When the backend model calls a tool outside the current workflow, the server changes to the workflow that has the called tools.
+   Every tool in every request breaks a part of PRD latency requirement 4 ("only the tools of the current workflow").
+   The reason is the time. Before, a tool named choose_workflow changed the workflow. In the calls of 15 December 2026,
+   11 of 55 backend requests only called choose_workflow, also with the name of the current workflow.
+4. The workflow prompt ends with the tool calls and the tool results of the earlier delegations of
    the call (EARLIER_RESULTS_NOTE). The backend model gets only the transcript as conversation, so
    without the note the backend model would not know a result that the receptionist did not speak,
-   for example the open times of an earlier lookup.
-   choose_workflow with another workflow name is a changed request: the runner discards the stored
+   for example the open times of an earlier lookup. STEP_NOTE comes after the results. Without STEP_NOTE, the
+   backend model often started the steps of the workflow again after the caller had picked a time.
+   A change of the workflow is a changed request: the runner discards the stored
    write, cancels the older running delegations of the call and continues with the new workflow.
-   One delegation changes the workflow at most once. After the change, the backend model does not get
-   choose_workflow. The first selection of a call is not a change. In the call of 2026-12-15 10:31, one
-   delegation changed the workflow 4 times and answered after 13 seconds.
 5. The runner runs every tool call of one backend response at the same time with asyncio.gather()
    (PRD, Latency requirement 5). The runner refuses each patient ID and each appointment ID that was not
    verified in the current call (receptionist/verified_ids.py). Before a write tool runs, the runner checks the confirmation with
@@ -111,10 +107,10 @@ log = logging.getLogger(__name__)
 
 DELEGATION_CREATED = "session.delegation.created"
 
-# The name of the tool that selects a workflow. No adapter tool may have the same name.
-SELECTION_TOOL_NAME = "choose_workflow"
+# The argument that each tool has in the first request of a call. The value is a workflow name. No adapter tool may have the argument.
+TASK_ARGUMENT = "task"
 
-# The most backend requests for one delegation after the selection step. The runner stops a delegation
+# The most backend requests for one delegation after the first request. The runner stops a delegation
 # after MAX_BACKEND_ROUNDS requests, even when the backend model still requests tool calls.
 MAX_BACKEND_ROUNDS = 6
 
@@ -122,38 +118,38 @@ MAX_BACKEND_ROUNDS = 6
 TRANSCRIPT_WAIT_SECONDS = 0.5
 TRANSCRIPT_POLL_SECONDS = 0.02
 
-# The longest description of a workflow in the selection prompt, in characters.
+# The longest description of a workflow in the first prompt, in characters.
 MAX_DESCRIPTION_CHARACTERS = 160
 
 # The name of the attribute on the Call object that holds the state of the delegation listener.
 STATE_ATTRIBUTE = "delegation_state"
 
-SELECTION_PROMPT = """Choose the task for the caller's latest request in the conversation.
-Call choose_workflow with the name of one task. The tasks are:
-{tasks}
-When no task fits the request, call no tool. Reply in one short sentence. Say that you cannot do the request, and offer to give the staff a message.
-Never state an office hour, a price or an open appointment time."""
-
-FIRST_PROMPT = """Choose the task for the caller's latest request in the conversation, and start the task.
-Call choose_workflow with the name of one task. The tasks are:
+FIRST_PROMPT = """Answer the caller's latest request in the conversation with the tools.
+Each tool has the argument "task". Give the name of the task that fits the request. Use only the tools of the task. The tasks are:
 {tasks}
 The tools of each task are:
 {task_tools}
-In the same response as choose_workflow, call each tool of the chosen task that the request needs now, when the conversation gives every argument of the tool.
-Use only the tools of the chosen task.
-When no task fits the request, call no tool. Reply in one short sentence. Say that you cannot do the request, and offer to give the staff a message.
+One response must hold every tool call of the request, because the caller waits for each response.
+Call the patient lookup together with each other tool that the request needs, such as the open times. Do not wait for the result of the patient lookup.
+When a required argument is missing, ask the caller for the detail in one short sentence.
+When no task fits the request, call no tool. Say in one short sentence that you cannot do the request, and offer to give the staff a message.
 Never state an office hour, a price or an open appointment time."""
 
-SWITCH_NOTE = (
-    "When the caller's latest request needs a different task, call choose_workflow with the name of the task. "
-    "The tasks are: {names}. The current task is {current}. "
-    "Never call choose_workflow with the name of the current task."
+# The last instruction of each later request. The sentences about the results are only in a prompt with earlier results.
+STEP_NOTE = """How to answer the caller's latest words:
+{results_note}- When the caller has chosen what to book, change, cancel or send, call the tool for the change now. The tool changes nothing yet. The server then asks the caller for a yes, so never ask for the yes yourself.
+- When the caller asks for something outside the task, call the tool for the new request. Every office tool is available.
+- Call save_staff_summary only when the caller asks for the staff, or agrees to a message for the staff.
+- When no tool can do the request, say so in one short sentence, and offer to give the staff a message."""
+
+RESULTS_NOTE = (
+    "- The conversation is already past some steps of the task. The results above complete each step that needs the results. "
+    "Never look up a patient, a day or a time again that the results above contain. Use the IDs from the results.\n"
 )
 
 EARLIER_RESULTS_NOTE = (
     "Tool results of earlier requests in this call, oldest first. Use these results as known facts. "
-    "Call a tool again only when a result is missing or the caller asks for other details. "
-    "A later booking can take an open time; book_appointment checks the time again.\n{results}"
+    "A later booking can take an open time; the server checks the time again.\n{results}"
 )
 
 # The longest text of the earlier tool results in one prompt. Older results are left out first.
@@ -181,20 +177,20 @@ NO_SPEECH_TEXT = "The server has no caller speech for the request. Ask the calle
 DIRECT_RESULT_INTRO = "Office system data for the caller's open questions."
 
 
-def _check_selection_tool_name(loaded: WorkflowSet) -> None:
+def _check_task_argument(loaded: WorkflowSet) -> None:
     for selected in loaded:
-        if SELECTION_TOOL_NAME in selected.tools:
-            raise SystemExit(
-                f"Workflow error: the workflow '{selected.name}' uses a tool named '{SELECTION_TOOL_NAME}'. "
-                f"The delegation runner uses the name '{SELECTION_TOOL_NAME}' for the workflow selection tool. "
-                "Rename the adapter tool."
-            )
+        for tool in selected.tools:
+            if TASK_ARGUMENT in tool.parameters.get("properties", {}):
+                raise SystemExit(
+                    f"Workflow error: the tool '{tool.name}' has an argument named '{TASK_ARGUMENT}'. "
+                    f"The delegation runner uses the argument '{TASK_ARGUMENT}' for the workflow. Rename the argument of the adapter tool."
+                )
 
 
 # The server imports the delegation listener module once at start, in load_listeners(). load_workflows_at_start() reads
 # every workflow file. A bad workflow file stops the server with a message that starts with "Workflow error:".
 workflow_set: WorkflowSet = workflows.load_workflows_at_start()
-_check_selection_tool_name(workflow_set)
+_check_task_argument(workflow_set)
 
 # The backend model client. The first delegation creates the client from the settings in .env.
 # Tests set a fake client here.
@@ -225,7 +221,7 @@ class _CallState:
     started: int = 0
     # The number of characters of caller text at the start of the last delegation.
     caller_characters: int = 0
-    # Each tool call of the call, other than choose_workflow, with the arguments and the result, oldest first.
+    # Each tool call of the call, with the arguments and the result, oldest first.
     tool_history: list[dict] = field(default_factory=list)
     # The delegations whose write call got STORE or WAIT, with the stored write. The result of each such
     # delegation is a confirmation question. send_result() saves the reading mark before the server sends the question.
@@ -246,7 +242,7 @@ def running_tasks(call) -> list[asyncio.Task]:
 
 
 def current_workflow(call) -> str | None:
-    """Return the name of the current workflow of the call, or None before the first selection."""
+    """Return the name of the current workflow of the call, or None before the first tool call."""
     return _state(call).workflow
 
 
@@ -296,28 +292,6 @@ def _description(selected: SelectedWorkflow) -> str:
     return first_line[:MAX_DESCRIPTION_CHARACTERS]
 
 
-def _selection_tool() -> Tool:
-    names = workflow_set.names()
-    return Tool(
-        name=SELECTION_TOOL_NAME,
-        description="Choose the task for the caller's latest request.",
-        parameters={
-            "type": "object",
-            "properties": {"workflow": {"type": "string", "enum": names, "description": "The name of the task."}},
-            "required": ["workflow"],
-            "additionalProperties": False,
-        },
-        access=READ,
-        # The runner never calls the function of the selection tool. The runner reads the arguments.
-        function=lambda workflow: {"ok": True, "workflow": workflow},
-    )
-
-
-def _selection_prompt() -> str:
-    tasks = "\n".join(f"- {selected.name}: {_description(selected)}" for selected in workflow_set)
-    return SELECTION_PROMPT.format(tasks=tasks)
-
-
 def _first_prompt() -> str:
     tasks = "\n".join(f"- {selected.name}: {_description(selected)}" for selected in workflow_set)
     task_tools = "\n".join(
@@ -327,30 +301,56 @@ def _first_prompt() -> str:
 
 
 def _all_tools() -> ToolSet:
-    """Return the tools of every workflow once, in workflow order, plus the selection tool."""
+    """Return the tools of every workflow once, in workflow order."""
     seen: dict[str, Tool] = {}
     for selected in workflow_set:
         for tool in selected.tools:
             seen.setdefault(tool.name, tool)
-    return ToolSet([*seen.values(), _selection_tool()])
+    return ToolSet(seen.values())
 
 
-def _only_workflow_with(tool_calls: Sequence[ToolCall]) -> str | None:
-    """Return the name of the one workflow that has every called tool, or None when no workflow or several workflows have every called tool."""
-    names = {tool_call.name for tool_call in tool_calls if tool_call.name != SELECTION_TOOL_NAME}
-    matches = [selected.name for selected in workflow_set if names and names <= set(selected.tools.names())]
-    return matches[0] if len(matches) == 1 else None
+def _first_tools() -> ToolSet:
+    """Return the tools of every workflow, each with the required argument "task": the names of the workflows that have the tool."""
+    tools = []
+    for tool in _all_tools():
+        names = [selected.name for selected in workflow_set if tool.name in selected.tools]
+        task = {"type": "string", "enum": names, "description": "The name of the task."}
+        parameters = {
+            **tool.parameters,
+            "properties": {TASK_ARGUMENT: task, **tool.parameters.get("properties", {})},
+            "required": [TASK_ARGUMENT, *tool.parameters.get("required", [])],
+        }
+        tools.append(dataclasses.replace(tool, parameters=parameters))
+    return ToolSet(tools)
 
 
-def _follow_up_tools(selected: SelectedWorkflow, result: BackendResult, all_tools: ToolSet) -> ToolSet:
-    """Return the tools of the workflow, the selection tool and each other tool that the result called.
+def _workflow_of(tool_calls: Sequence[ToolCall], current: str | None) -> str | None:
+    """Return the name of the workflow for the tool calls of one response.
 
-    The Bedrock Converse API needs a tool description for each toolUse block in the messages, so the
-    follow-up request keeps the description of a called tool from another workflow. The runner does not run such a tool.
+    The argument "task" of a tool call names the workflow. Without the argument, the current workflow stays when the workflow
+    has every called tool. Otherwise the function returns the first workflow with every called tool. When no workflow has
+    every called tool, the current workflow stays, or the first workflow with one of the tools starts.
     """
-    names = [*selected.tools.names(), SELECTION_TOOL_NAME]
-    names += [tool_call.name for tool_call in result.tool_calls if tool_call.name in all_tools and tool_call.name not in names]
-    return all_tools.subset(dict.fromkeys(names))
+    for tool_call in tool_calls:
+        if tool_call.arguments.get(TASK_ARGUMENT) in workflow_set:
+            return tool_call.arguments[TASK_ARGUMENT]
+    names = {tool_call.name for tool_call in tool_calls}
+    if current in workflow_set and names <= set(workflow_set.select(current).tools.names()):
+        return current
+    complete = [selected.name for selected in workflow_set if names <= set(selected.tools.names())]
+    if complete:
+        return complete[0]
+    if current in workflow_set:
+        return current
+    return next((selected.name for selected in workflow_set if names & set(selected.tools.names())), None)
+
+
+def _without_task(tool_calls: Sequence[ToolCall]) -> list[ToolCall]:
+    """Return the tool calls without the argument "task", which no tool function has."""
+    return [
+        dataclasses.replace(tool_call, arguments={key: value for key, value in tool_call.arguments.items() if key != TASK_ARGUMENT})
+        for tool_call in tool_calls
+    ]
 
 
 def earlier_results_text(history: Sequence[dict], limit: int | None = None) -> str:
@@ -370,8 +370,7 @@ def earlier_results_text(history: Sequence[dict], limit: int | None = None) -> s
 
 def _remember_tool_results(state: _CallState, tool_calls: Sequence[ToolCall], tool_results: Sequence[ToolResult]) -> None:
     for tool_call, tool_result in zip(tool_calls, tool_results):
-        if tool_call.name != SELECTION_TOOL_NAME:
-            state.tool_history.append({"tool": tool_call.name, "arguments": dict(tool_call.arguments), "result": tool_result.output})
+        state.tool_history.append({"tool": tool_call.name, "arguments": dict(tool_call.arguments), "result": tool_result.output})
 
 
 def _takes_a_reason(selected: SelectedWorkflow) -> bool:
@@ -397,16 +396,14 @@ def _is_stored_write_result(entry: dict, stored: PendingWrite) -> bool:
     )
 
 
-def _workflow_prompt(selected: SelectedWorkflow, state: _CallState, can_change: bool = True) -> str:
-    """Return the workflow prompt with the notes. can_change is False after the delegation has changed the workflow.
+def _workflow_prompt(selected: SelectedWorkflow, state: _CallState) -> str:
+    """Return the workflow prompt with the notes.
 
     While a write is pending, the earlier results leave out the STORE and WAIT results of the stored
     write. PENDING_NOTE states the stored write. With both texts in one prompt, the OpenAI backend model
     answered in 7 to 12 seconds. Without one of the two texts, the same request took 1 to 2 seconds.
     """
     parts = [selected.prompt]
-    if can_change:
-        parts.append(SWITCH_NOTE.format(names=", ".join(workflow_set.names()), current=selected.name))
     history = state.tool_history
     if state.pending.current is not None:
         history = [entry for entry in history if not _is_stored_write_result(entry, state.pending.current)]
@@ -414,16 +411,12 @@ def _workflow_prompt(selected: SelectedWorkflow, state: _CallState, can_change: 
         history = [{**entry, "result": without_appointment_reasons(entry.get("result"))} for entry in history]
     if history:
         parts.append(EARLIER_RESULTS_NOTE.format(results=earlier_results_text(history)))
+    parts.append(STEP_NOTE.format(results_note=RESULTS_NOTE if history else ""))
     stored = state.pending.current
     if stored is not None:
         arguments = json.dumps(stored.arguments, sort_keys=True)
         parts.append(PENDING_NOTE.format(tool=stored.tool_name, arguments=arguments))
     return "\n\n".join(parts)
-
-
-def _workflow_tools(selected: SelectedWorkflow) -> ToolSet:
-    """Return only the tools of the workflow, plus the selection tool (PRD, Latency requirement 4)."""
-    return ToolSet([*selected.tools, _selection_tool()])
 
 
 async def _request(call, delegation_id: str, step: str, request: Awaitable[BackendResult]) -> BackendResult:
@@ -442,33 +435,6 @@ async def _request(call, delegation_id: str, step: str, request: Awaitable[Backe
         tool_arguments=[dict(tool_call.arguments) for tool_call in result.tool_calls],
     )
     return result
-
-
-def _chosen_workflow(result: BackendResult) -> str | None:
-    """Return the workflow name of the first choose_workflow call that names a loaded workflow, or None."""
-    for tool_call in result.tool_calls:
-        if tool_call.name == SELECTION_TOOL_NAME and tool_call.arguments.get("workflow") in workflow_set:
-            return tool_call.arguments["workflow"]
-    return None
-
-
-def _names_only_the_current_workflow(result: BackendResult, current: str | None) -> bool:
-    """Return True when every tool call of the result is choose_workflow with the name of the current workflow."""
-    return bool(result.tool_calls) and all(
-        tool_call.name == SELECTION_TOOL_NAME and tool_call.arguments.get("workflow") == current
-        for tool_call in result.tool_calls
-    )
-
-
-def _requested_workflow(result: BackendResult, current: str | None) -> str | None:
-    """Return the workflow name of a choose_workflow call that names a loaded workflow other than current."""
-    for tool_call in result.tool_calls:
-        if tool_call.name != SELECTION_TOOL_NAME:
-            continue
-        name = tool_call.arguments.get("workflow")
-        if name in workflow_set and name != current:
-            return name
-    return None
 
 
 # ---------------------------------------------------------------- a changed request
@@ -513,23 +479,9 @@ async def _run_tool_call(
     call, state: _CallState, delegation_id: str, number: int, tool_call: ToolCall, tools: ToolSet, write_allowed: bool
 ) -> ToolResult:
     name = tool_call.name
-    if name == SELECTION_TOOL_NAME:
-        workflow = tool_call.arguments.get("workflow")
-        if workflow not in workflow_set:
-            return _error_result(
-                tool_call, "unknown_workflow", f"The task names are: {', '.join(workflow_set.names())}."
-            )
-        if workflow != state.workflow:
-            # _answer() changes the workflow before the tool calls run, so this call asks for a second change.
-            return _error_result(
-                tool_call, "workflow_already_changed",
-                f"The server did not change the task. One request can change the task once. The current task is {state.workflow}. "
-                "Answer the caller with the tools of the current task.",
-            )
-        return ToolResult(call_id=tool_call.call_id, output={"ok": True, "workflow": workflow})
     if name not in tools:
         return _error_result(
-            tool_call, "unknown_tool", f"The current task has no tool named {name}. The tools are: {', '.join(tools.names())}."
+            tool_call, "unknown_tool", f"No tool has the name {name}. The tools are: {', '.join(tools.names())}."
         )
 
     tool = tools.get(name)
@@ -602,11 +554,11 @@ def direct_result_text(selected: SelectedWorkflow, tool_calls: Sequence[ToolCall
     """Return the text of the tool results for GPT-Live, or None when the backend model must write the reply.
 
     The runner sends the tool results directly only in a workflow whose tools only read data. Every tool
-    call other than the selection tool must have a result without an error.
+    call must have a result without an error.
     """
     if any(tool.is_write for tool in selected.tools):
         return None
-    pairs = [(tool_call, tool_result) for tool_call, tool_result in zip(tool_calls, tool_results) if tool_call.name != SELECTION_TOOL_NAME]
+    pairs = [(tool_call, tool_result) for tool_call, tool_result in zip(tool_calls, tool_results)]
     if not pairs:
         return None
     for _, tool_result in pairs:
@@ -627,60 +579,34 @@ async def _answer(call, state: _CallState, delegation_id: str, number: int) -> s
         return NO_SPEECH_TEXT
     client = _backend()
 
-    first_result = None
-    if state.workflow not in workflow_set:
-        all_tools = _all_tools()
-        result = await _request(call, delegation_id, "first", client.respond(_first_prompt(), conversation, all_tools))
-        name = _chosen_workflow(result) or _only_workflow_with(result.tool_calls)
-        if name is None and result.tool_calls:
-            # The backend model called tools of several workflows without choose_workflow. The older selection request decides.
-            selection_tools = ToolSet([_selection_tool()])
-            result = await _request(call, delegation_id, "selection", client.respond(_selection_prompt(), conversation, selection_tools))
-            name = _chosen_workflow(result)
-        if name is None:
-            # No workflow fits the request. The reply of the first request says so (PRD, Requests outside the workflows 3).
-            return result.text
-        _change_workflow(call, state, delegation_id, number, name)
-        if any(tool_call.name != SELECTION_TOOL_NAME for tool_call in result.tool_calls):
-            # The follow-up request of this result gets the prompt and the tools of the chosen workflow.
-            selected = workflow_set.select(name)
-            first_result = dataclasses.replace(
-                result, prompt=_workflow_prompt(selected, state), tools=_follow_up_tools(selected, result, all_tools)
-            )
-
-    selected = workflow_set.select(state.workflow)
-    tools = _workflow_tools(selected)
-    if first_result is not None:
-        result = first_result
+    all_tools = _all_tools()
+    if state.workflow in workflow_set:
+        selected = workflow_set.select(state.workflow)
+        result = await _request(call, delegation_id, selected.name, client.respond(_workflow_prompt(selected, state), conversation, all_tools))
     else:
-        result = await _request(call, delegation_id, selected.name, client.respond(_workflow_prompt(selected, state), conversation, tools))
-    changed = False
+        result = await _request(call, delegation_id, "first", client.respond(_first_prompt(), conversation, _first_tools()))
     for _ in range(MAX_BACKEND_ROUNDS):
-        if not result.tool_calls:
+        name = _workflow_of(result.tool_calls, state.workflow) if result.tool_calls else None
+        if name is None:
+            # The response has no tool call. The reply text can also say that no workflow fits the request
+            # (PRD, Requests outside the workflows 3).
             return result.text
-        if _names_only_the_current_workflow(result, state.workflow) and result.text.strip():
-            # The only calls choose the current workflow, which changes nothing. The reply text is the answer,
-            # so the runner sends the text and skips the follow-up request.
-            return result.text
-        new_workflow = None if changed else _requested_workflow(result, state.workflow)
-        if new_workflow is not None:
-            changed = True
-            _change_workflow(call, state, delegation_id, number, new_workflow)
-            selected = workflow_set.select(new_workflow)
-            # Without choose_workflow, the backend model cannot request a second change.
-            tools = selected.tools
-            request = client.respond(_workflow_prompt(selected, state, can_change=False), conversation, tools)
-        else:
-            tool_results = await run_tool_calls(call, state, delegation_id, number, result.tool_calls, tools)
-            _remember_tool_results(state, result.tool_calls, tool_results)
-            direct = direct_result_text(selected, result.tool_calls, tool_results)
-            if direct is not None:
-                write_record(
-                    call, "delegation_direct_result", delegation_id=delegation_id, workflow=selected.name,
-                    tools=[tool_call.name for tool_call in result.tool_calls if tool_call.name != SELECTION_TOOL_NAME],
-                )
-                return direct
-            request = client.send_tool_results(result, _results_for_backend(selected, tool_results))
+        if name != state.workflow:
+            _change_workflow(call, state, delegation_id, number, name)
+            # A follow-up request of this response gets the prompt of the new workflow.
+            result = dataclasses.replace(result, prompt=_workflow_prompt(workflow_set.select(name), state), tools=all_tools)
+        selected = workflow_set.select(name)
+        tool_calls = _without_task(result.tool_calls)
+        tool_results = await run_tool_calls(call, state, delegation_id, number, tool_calls, all_tools)
+        _remember_tool_results(state, tool_calls, tool_results)
+        direct = direct_result_text(selected, tool_calls, tool_results)
+        if direct is not None:
+            write_record(
+                call, "delegation_direct_result", delegation_id=delegation_id, workflow=selected.name,
+                tools=[tool_call.name for tool_call in tool_calls],
+            )
+            return direct
+        request = client.send_tool_results(result, _results_for_backend(selected, tool_results))
         result = await _request(call, delegation_id, selected.name, request)
     write_record(call, "delegation_error", delegation_id=delegation_id, error=f"more than {MAX_BACKEND_ROUNDS} backend rounds")
     return result.text

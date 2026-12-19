@@ -52,7 +52,7 @@ from receptionist.events import call_listeners
 from receptionist.listeners import load_listeners
 from receptionist.sideband import Call
 from replay import fakes
-from replay.saved_call import SavedCall, ToolRun, read_saved_call
+from replay.saved_call import SavedCall, ToolRun, read_saved_call, without_selection
 
 log = logging.getLogger(__name__)
 
@@ -255,7 +255,7 @@ async def replay_call(
     if log_folder is None:
         log_folder = tempfile.mkdtemp(prefix="replay_logs_")
     changes = _Changes()
-    script = fakes.BackendScript(delegations=saved.delegations)
+    script = fakes.BackendScript(delegations=without_selection(saved.delegations))
     recorder = fakes.ToolRecorder()
     listener_modules = {name: module for name, module in sys.modules.items() if name.startswith("receptionist.listeners.")}
     try:

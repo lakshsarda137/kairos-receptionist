@@ -45,7 +45,6 @@ call_log = importlib.import_module("receptionist.listeners.call_log")
 
 LOCAL_HOSTS = {"127.0.0.1", "::1", "localhost"}
 DATA_FOLDER = Path(dental_tools.DATA_FOLDER)
-SELECT = delegation.SELECTION_TOOL_NAME
 # The delegation ID of the example event in the OpenAI Delegation guide (docs/api_notes.md, question 3).
 DOCUMENTED_ID = "item_9tA2bF3h7K9m2P5q8R1s4"
 # 2026-12-14 is a Monday. The fixture sets the clock to this time before the dental tools load the sample data.
@@ -141,12 +140,13 @@ class Block:
         self.event = asyncio.Event()
 
 
-def select(name):
-    return ("calls", [(SELECT, {"workflow": name})])
-
-
 def calls(*pairs):
     return ("calls", list(pairs))
+
+
+def task_calls(task, *pairs):
+    """The tool calls of a first response. Each tool call names the task."""
+    return ("calls", [(name, {"task": task, **arguments}) for name, arguments in pairs])
 
 
 def say(text):
@@ -307,8 +307,7 @@ READING = f"{PATIENT['first_name']}, the first open time, for a cleaning. Shall 
 async def first_booking_request(call, backend, delegation_id="item_1"):
     """The caller asks for a booking. The backend model requests the booking at once. The listener stores the write."""
     backend.add(
-        select("book_appointment"),
-        calls(("find_patient", IDENTITY), ("list_open_slots", {})),
+        task_calls("book_appointment", ("find_patient", IDENTITY), ("list_open_slots", {})),
         calls(("book_appointment", BOOKING)),
         say(READING),
     )
@@ -346,8 +345,7 @@ async def test_create_patient_does_not_run_at_the_first_request_and_runs_after_a
     call = make_call()
     await start(call)
     backend.add(
-        select("book_appointment"),
-        calls(("create_patient", NEW_PATIENT)),
+        task_calls("book_appointment", ("create_patient", NEW_PATIENT)),
         say(NEW_PATIENT_READING),
     )
     await feed(call, receptionist("Hello, how can I help?"), caller("I'm a new patient, Ana Testcaller. Book a cleaning."))
@@ -409,8 +407,7 @@ async def test_a_second_request_in_the_same_delegation_does_not_run_the_write(ba
     call = make_call()
     await start(call)
     backend.add(
-        select("book_appointment"),
-        calls(("find_patient", IDENTITY)),
+        task_calls("book_appointment", ("find_patient", IDENTITY)),
         calls(("book_appointment", BOOKING)),
         calls(("book_appointment", BOOKING)),
         say(READING),
@@ -458,10 +455,10 @@ async def test_a_changed_request_discards_the_stored_write_and_cancels_running_b
     blocked = Block()
     backend.add(blocked)
     await feed(call, receptionist(READING), caller("Hmm, wait."), delegation_created("item_2"))
-    await wait_until(lambda: len(backend.requests) == 5)
+    await wait_until(lambda: len(backend.requests) == 4)
     [running] = delegation.running_tasks(call)
 
-    backend.add(select("office_questions"), calls(("get_office_info", {"topic": "hours"})))
+    backend.add(task_calls("office_questions", ("get_office_info", {"topic": "hours"})))
     await feed(call, caller(" Actually, forget the booking. When are you open?"), delegation_created("item_3"))
     await settle(call)
 
@@ -472,8 +469,6 @@ async def test_a_changed_request_discards_the_stored_write_and_cancels_running_b
     # office_questions only reads data, so the runner sends the tool result without a second backend request.
     [result] = [message["content"] for message in call.sideband.results_for("item_3")]
     assert result.startswith(delegation.DIRECT_RESULT_INTRO + " Result of get_office_info: ")
-    # After the change, the backend model gets only the tools of the new workflow. One delegation changes the workflow once.
-    assert backend.requests[-1]["tools"] == ["get_office_info", "list_open_slots"]
     assert slot_is_open(FIRST_SLOT)
     records = read_records(call_log.log_path(call))
     assert [record["delegation_id"] for record in records if record["record"] == "delegation_cancelled"] == ["item_2"]
@@ -482,22 +477,29 @@ async def test_a_changed_request_discards_the_stored_write_and_cancels_running_b
 # ---------------------------------------------------------------- workflow selection and the backend request
 
 
-async def test_the_first_request_gets_the_tools_of_every_workflow(backend):
+async def test_every_request_gets_the_tools_of_every_workflow_and_the_first_request_names_the_task(backend):
     call = make_call()
     await start(call)
     await first_booking_request(call, backend)
 
-    first, first_workflow_request = backend.requests[0], backend.requests[1]
+    first, follow_up = backend.requests[0], backend.requests[1]
     every_tool = {name for selected in delegation.workflow_set for name in selected.tools.names()}
-    assert set(first["tools"]) == every_tool | {SELECT}
-    assert first["tools"][-1] == SELECT
+    assert set(first["tools"]) == every_tool and follow_up["tools"] == first["tools"]
+    assert "choose_workflow" not in first["tools"]
     for name in delegation.workflow_set.names():
         assert name in first["prompt"]
-    # The response had only choose_workflow, so the next request gets only the tools of the chosen workflow.
-    booking = delegation.workflow_set.select("book_appointment")
-    assert first_workflow_request["tools"] == [*booking.tools.names(), SELECT]
-    assert first_workflow_request["prompt"].startswith(booking.prompt)
+    # The response named the task, so the follow-up request gets the prompt of the workflow.
+    assert follow_up["kind"] == "results"
+    assert follow_up["prompt"].startswith(delegation.workflow_set.select("book_appointment").prompt)
     assert delegation.current_workflow(call) == "book_appointment"
+
+
+def test_each_tool_of_the_first_request_has_the_names_of_its_tasks():
+    for tool in delegation._first_tools():
+        task = tool.parameters["properties"]["task"]["enum"]
+        assert task == [selected.name for selected in delegation.workflow_set if tool.name in selected.tools]
+        assert tool.parameters["required"][0] == "task"
+    assert all("task" not in tool.parameters["properties"] for tool in delegation._all_tools())
 
 
 async def test_a_later_delegation_skips_the_selection_step(backend):
@@ -511,7 +513,7 @@ async def test_a_later_delegation_skips_the_selection_step(backend):
     await settle(call)
 
     assert backend.requests[count]["kind"] == "respond"
-    assert SELECT in backend.requests[count]["tools"] and len(backend.requests[count]["tools"]) > 1
+    assert backend.requests[count]["prompt"].startswith(delegation.workflow_set.select("book_appointment").prompt)
 
 
 async def test_the_backend_request_holds_the_stored_transcript(backend):
@@ -539,9 +541,8 @@ async def test_a_request_outside_the_workflows_gets_the_reply_of_the_selection_s
     assert len(backend.requests) == 1
 
 
-async def test_the_first_request_can_choose_the_workflow_and_call_a_tool_in_one_response(backend):
-    """One backend request: choose_workflow and list_open_slots together. office_questions only reads data."""
-    backend.add(calls((SELECT, {"workflow": "office_questions"}), ("list_open_slots", {"date": "2026-12-15"})))
+async def test_the_first_request_names_the_task_and_calls_the_tool_in_one_response(backend):
+    backend.add(task_calls("office_questions", ("list_open_slots", {"date": "2026-12-15"})))
     call = make_call()
     await start(call)
     await feed(call, caller("Is Tuesday, December fifteenth at eight thirty free?"), delegation_created("item_1"))
@@ -551,30 +552,11 @@ async def test_the_first_request_can_choose_the_workflow_and_call_a_tool_in_one_
     assert delegation.current_workflow(call) == "office_questions"
     [result] = [message["content"] for message in call.sideband.results_for("item_1")]
     assert "Result of list_open_slots" in result
+    # The tool function and the tool history get no argument "task".
+    assert delegation._state(call).tool_history[0]["arguments"] == {"date": "2026-12-15"}
 
 
-async def test_a_tool_outside_the_chosen_workflow_is_not_run(backend):
-    """The first response chooses office_questions but calls find_patient. The runner returns an error and asks again."""
-    backend.add(
-        calls((SELECT, {"workflow": "office_questions"}), ("find_patient", IDENTITY)),
-        say("Which day would you like?"),
-    )
-    call = make_call()
-    await start(call)
-    await feed(call, caller("Is anything free?"), delegation_created("item_1"))
-    await settle(call)
-
-    [output] = backend.results_of("find_patient")
-    assert output["error_code"] == "unknown_tool"
-    follow_up = backend.requests[1]
-    office = delegation.workflow_set.select("office_questions")
-    assert follow_up["prompt"].startswith(office.prompt)
-    # The follow-up keeps the description of find_patient, because the messages hold the find_patient call.
-    assert follow_up["tools"] == [*office.tools.names(), SELECT, "find_patient"]
-    assert [message["content"] for message in call.sideband.results_for("item_1")] == ["Which day would you like?"]
-
-
-async def test_tool_calls_without_choose_workflow_use_the_one_workflow_that_has_the_tools(backend):
+async def test_a_response_without_a_task_starts_the_workflow_that_has_the_tools(backend):
     backend.add(calls(("get_office_info", {"topic": "hours"})))
     call = make_call()
     await start(call)
@@ -585,21 +567,19 @@ async def test_tool_calls_without_choose_workflow_use_the_one_workflow_that_has_
     assert len(backend.requests) == 1
 
 
-async def test_tool_calls_of_several_workflows_without_choose_workflow_use_the_selection_request(backend):
-    """list_open_slots is in three workflows, so the runner asks the older selection request."""
-    backend.add(
-        calls(("list_open_slots", {"date": "2026-12-15"})),
-        select("office_questions"),
-        calls(("list_open_slots", {"date": "2026-12-15"})),
-    )
-    call = make_call()
-    await start(call)
-    await feed(call, caller("Is Tuesday, December fifteenth free?"), delegation_created("item_1"))
-    await settle(call)
-
-    assert backend.requests[1]["tools"] == [SELECT]
-    assert delegation.current_workflow(call) == "office_questions"
-    assert len(backend.requests) == 3
+@pytest.mark.parametrize("names, current, expected", [
+    (["list_open_slots"], "reschedule_or_cancel", "reschedule_or_cancel"),
+    (["cancel_appointment"], "book_appointment", "reschedule_or_cancel"),
+    (["find_patient", "list_open_slots"], None, "book_appointment"),
+    (["save_staff_summary"], "book_appointment", "pass_to_staff"),
+    # No workflow has both tools.
+    (["find_patient", "save_staff_summary"], "reschedule_or_cancel", "reschedule_or_cancel"),
+    (["find_patient", "save_staff_summary"], None, "book_appointment"),
+    (["no_such_tool"], None, None),
+])
+def test_the_called_tools_select_the_workflow(names, current, expected):
+    tool_calls = [ToolCall(call_id=name, name=name, arguments={}) for name in names]
+    assert delegation._workflow_of(tool_calls, current) == expected
 
 
 # ---------------------------------------------------------------- tool calls at the same time
@@ -628,7 +608,7 @@ async def test_several_async_tool_calls_in_one_response_run_at_the_same_time(bac
         return Tool(name=name, description=f"A slow tool named {name}.", parameters=empty_schema(), access=READ, function=function)
 
     monkeypatch.setattr(delegation, "workflow_set", lookup_workflows([slow_tool("hours"), slow_tool("slots"), slow_tool("prices")]))
-    backend.add(select("lookups"), calls(("hours", {}), ("slots", {}), ("prices", {})), say("Done."))
+    backend.add(task_calls("lookups", ("hours", {}), ("slots", {}), ("prices", {})), say("Done."))
     call = make_call()
     await start(call)
     await feed(call, caller("Tell me everything."), delegation_created("item_1"))
@@ -654,14 +634,14 @@ async def test_several_plain_tool_calls_in_one_response_run_at_the_same_time(bac
         return Tool(name=name, description=f"A tool named {name}.", parameters=empty_schema(), access=READ, function=function)
 
     monkeypatch.setattr(delegation, "workflow_set", lookup_workflows([waiting_tool("first"), waiting_tool("second")]))
-    backend.add(select("lookups"), calls(("first", {}), ("second", {})))
+    backend.add(task_calls("lookups", ("first", {}), ("second", {})))
     call = make_call()
     await start(call)
     await feed(call, caller("Look up both."), delegation_created("item_1"))
     await settle(call)
 
     # Both tools only read data, so the runner sends both results without a second backend request.
-    assert len(backend.requests) == 2
+    assert len(backend.requests) == 1
     [result] = [message["content"] for message in call.sideband.results_for("item_1")]
     assert result == " ".join([
         delegation.DIRECT_RESULT_INTRO,
@@ -677,7 +657,7 @@ async def test_two_write_calls_in_one_response_store_only_the_first(backend, mon
         return Tool(name=name, description=f"A write tool named {name}.", parameters=empty_schema(), access=WRITE, function=lambda: ran.append(name))
 
     monkeypatch.setattr(delegation, "workflow_set", lookup_workflows([write_tool("first_write"), write_tool("second_write")]))
-    backend.add(select("lookups"), calls(("first_write", {}), ("second_write", {})), say("Shall I go ahead?"))
+    backend.add(task_calls("lookups", ("first_write", {}), ("second_write", {})), say("Shall I go ahead?"))
     call = make_call()
     await start(call)
     await feed(call, caller("Do both."), delegation_created("item_1"))
@@ -685,7 +665,7 @@ async def test_two_write_calls_in_one_response_store_only_the_first(backend, mon
 
     assert ran == []
     assert delegation.pending_write(call).tool_name == "first_write"
-    codes = [result.output["error_code"] for result in backend.requests[2]["results"]]
+    codes = [result.output["error_code"] for result in backend.requests[1]["results"]]
     assert codes == [CONFIRMATION_REQUIRED, "one_write_at_a_time"]
 
 
@@ -862,8 +842,7 @@ async def test_a_booking_call_through_the_server_listeners_logs_the_delegation_e
 
     await call_listeners(listeners, "on_call_start", call)
     fake.add(
-        select("book_appointment"),
-        calls(("find_patient", IDENTITY), ("list_open_slots", {})),
+        task_calls("book_appointment", ("find_patient", IDENTITY), ("list_open_slots", {})),
         calls(("book_appointment", BOOKING)),
         say(READING),
     )
@@ -910,14 +889,14 @@ async def test_a_booking_call_through_the_server_listeners_logs_the_delegation_e
 
 
 async def test_a_free_time_question_gets_the_slot_list_without_a_second_backend_request(backend):
-    backend.add(select("office_questions"), calls(("list_open_slots", {"date": "2026-12-15"})))
+    backend.add(task_calls("office_questions", ("list_open_slots", {"date": "2026-12-15"})))
     call = make_call()
     await start(call)
     await feed(call, caller("Is next Tuesday at eight thirty free?"), delegation_created("item_1"))
     await settle(call)
 
-    # One selection request and one workflow request. No request writes the reply.
-    assert [request["kind"] for request in backend.requests] == ["respond", "respond"]
+    # One request. No request only chooses a task, and no request writes the reply.
+    assert [request["kind"] for request in backend.requests] == ["respond"]
     [result] = [message["content"] for message in call.sideband.results_for("item_1")]
     assert result.startswith(delegation.DIRECT_RESULT_INTRO + " Result of list_open_slots: ")
     assert "Tuesday, December 15, 2026 at 8:30 AM" in result
@@ -930,8 +909,7 @@ async def test_a_free_time_question_gets_the_slot_list_without_a_second_backend_
 
 async def test_a_failed_lookup_lets_the_backend_model_write_the_reply(backend):
     backend.add(
-        select("office_questions"),
-        calls(("list_open_slots", {"date": "next Tuesday"})),
+        task_calls("office_questions", ("list_open_slots", {"date": "next Tuesday"})),
         say("Which date do you mean?"),
     )
     call = make_call()
@@ -945,7 +923,7 @@ async def test_a_failed_lookup_lets_the_backend_model_write_the_reply(backend):
 
 async def test_a_workflow_with_a_write_tool_never_gets_a_direct_result(backend):
     """book_appointment has write tools, so the backend model writes the reply after a lookup."""
-    backend.add(select("book_appointment"), calls(("list_open_slots", {"date": "2026-12-15"})), say("I have eight thirty."))
+    backend.add(task_calls("book_appointment", ("list_open_slots", {"date": "2026-12-15"})), say("I have eight thirty."))
     call = make_call()
     await start(call)
     await feed(call, caller("I'd like to book a cleaning next Tuesday."), delegation_created("item_1"))
@@ -959,7 +937,7 @@ async def test_a_workflow_with_a_write_tool_never_gets_a_direct_result(backend):
 
 async def test_a_later_delegation_gets_the_tool_results_of_earlier_delegations(backend):
     """The first lookup result was not spoken in full. The next backend request still has the open times."""
-    backend.add(select("office_questions"), calls(("list_open_slots", {"date": "2026-12-15"})))
+    backend.add(task_calls("office_questions", ("list_open_slots", {"date": "2026-12-15"})))
     call = make_call()
     await start(call)
     await feed(call, caller("Is Tuesday, December fifteenth free?"), delegation_created("item_1"))
@@ -992,42 +970,29 @@ def test_earlier_results_text_leaves_out_the_oldest_results_first():
     assert [json.loads(line)["tool"] for line in lines] == [f"tool_{number}" for number in range(10 - len(lines), 10)]
 
 
-# ---------------------------------------------------------------- choose_workflow with the current workflow
+# ---------------------------------------------------------------- the last instruction of a later request
 
 
-async def test_the_workflow_prompt_names_the_current_task_and_forbids_choosing_it_again(backend):
+async def test_a_later_prompt_says_to_continue_and_not_to_look_up_again(backend):
     call = make_call()
     await start(call)
     await first_booking_request(call, backend)
+    await read_and_hear_yes(call)
+    backend.add(say("Anything else?"))
+    await feed(call, delegation_created("item_2"))
+    await settle(call)
     prompt = backend.requests[-1]["prompt"]
-    assert "The current task is book_appointment." in prompt
-    assert "Never call choose_workflow with the name of the current task." in prompt
+    assert prompt.index('"tool": "find_patient"') < prompt.index("already past some steps") < prompt.index("A write waits for the caller's yes")
+    assert "never ask for the yes yourself" in prompt
 
 
-async def test_choosing_the_current_workflow_with_reply_text_sends_the_text_without_a_follow_up(backend):
+async def test_a_prompt_without_earlier_results_does_not_mention_results(backend):
     call = make_call()
     await start(call)
-    await first_booking_request(call, backend)
-    count = len(backend.requests)
-    backend.add(calls_with_text("Which day would you like?", (SELECT, {"workflow": "book_appointment"})))
-    await feed(call, receptionist("Anything else?"), caller(" Actually, what day is good?"), delegation_created("item_2"))
+    backend.add(task_calls("office_questions", ("list_open_slots", {"date": "wrong"})), say("Which date?"))
+    await feed(call, caller("Is anything free?"), delegation_created("item_1"))
     await settle(call)
-
-    assert len(backend.requests) == count + 1
-    assert [message["content"] for message in call.sideband.results_for("item_2")] == ["Which day would you like?"]
-
-
-async def test_choosing_the_current_workflow_without_text_still_gets_a_follow_up(backend):
-    call = make_call()
-    await start(call)
-    await first_booking_request(call, backend)
-    count = len(backend.requests)
-    backend.add(calls((SELECT, {"workflow": "book_appointment"})), say("Which day would you like?"))
-    await feed(call, receptionist("Anything else?"), caller(" Actually, what day is good?"), delegation_created("item_2"))
-    await settle(call)
-
-    assert len(backend.requests) == count + 2
-    assert [message["content"] for message in call.sideband.results_for("item_2")] == ["Which day would you like?"]
+    assert "results above" not in backend.requests[1]["prompt"]
 
 
 # ---------------------------------------------------------------- the reading starts with the confirmation question
@@ -1037,8 +1002,7 @@ async def test_speech_before_the_confirmation_question_is_not_the_reading(backen
     """The receptionist says "One moment." and the caller says yes while the backend model still writes the question."""
     blocked = Block()
     backend.add(
-        select("book_appointment"),
-        calls(("find_patient", IDENTITY), ("list_open_slots", {})),
+        task_calls("book_appointment", ("find_patient", IDENTITY), ("list_open_slots", {})),
         calls(("book_appointment", BOOKING)),
         blocked,
         # Delegation item_2 runs while delegation item_1 waits at the block.
@@ -1090,10 +1054,8 @@ async def test_the_prompt_of_a_waiting_write_says_that_only_a_clear_yes_counts(b
 
 def openai_tool_calls(number):
     return [
-        SimpleNamespace(type="function_call", id=f"fc_{number}_1", call_id=f"call_{number}_1", name=SELECT,
-                        arguments=json.dumps({"workflow": "office_questions"})),
-        SimpleNamespace(type="function_call", id=f"fc_{number}_2", call_id=f"call_{number}_2", name="get_office_info",
-                        arguments=json.dumps({"topic": "hours"})),
+        SimpleNamespace(type="function_call", id=f"fc_{number}", call_id=f"call_{number}", name="get_office_info",
+                        arguments=json.dumps({"task": "office_questions", "topic": "hours"})),
     ]
 
 
@@ -1222,38 +1184,27 @@ async def test_the_cancel_workflow_still_gets_the_reason_of_the_appointment(back
     call = make_call()
     await start(call)
     await first_booking_request(call, backend)
-    backend.add(select("reschedule_or_cancel"), calls(("find_patient", IDENTITY)), say("Cancel the visit?"))
+    backend.add(task_calls("reschedule_or_cancel", ("find_patient", IDENTITY)), say("Cancel the visit?"))
     await feed(call, receptionist(READING), caller("No. Cancel my old appointment."), delegation_created("item_2"))
     await settle(call)
 
-    assert OLD_REASON in backend.requests[-2]["prompt"]
+    # The follow-up request has the prompt of the cancel workflow, with the reasons in the earlier results.
+    assert OLD_REASON in backend.requests[-1]["prompt"]
     assert backend.results_of("find_patient")[-1]["patients"][0]["appointments"][0]["reason"] == OLD_REASON
 
 
-async def test_one_delegation_changes_the_workflow_at_most_once(backend):
+async def test_a_tool_of_another_workflow_changes_the_workflow_in_one_request(backend):
     call = make_call()
     await start(call)
     await first_booking_request(call, backend)
     count = len(backend.requests)
-    backend.add(
-        select("office_questions"),
-        select("book_appointment"),
-        calls((SELECT, {"workflow": "book_appointment"}), ("list_open_slots", {})),
-    )
-    await feed(call, receptionist("Anything else?"), caller("What's the earliest appointment"), delegation_created("item_2"))
+    backend.add(calls(("get_office_info", {"topic": "hours"})))
+    await feed(call, receptionist("Anything else?"), caller("When are you open on Friday?"), delegation_created("item_2"))
     await settle(call)
 
+    assert len(backend.requests) == count + 1
     assert delegation.current_workflow(call) == "office_questions"
     changes = [r for r in read_records(call_log.log_path(call)) if r["record"] == "delegation_workflow" and r["delegation_id"] == "item_2"]
     assert [(r["previous"], r["workflow"]) for r in changes] == [("book_appointment", "office_questions")]
-    after_change = backend.requests[count + 1]
-    assert SELECT not in after_change["tools"] and SELECT not in after_change["prompt"]
-    assert backend.results_of(SELECT)[-1]["error_code"] == "workflow_already_changed"
     [result] = [message["content"] for message in call.sideband.results_for("item_2")]
-    assert "Result of list_open_slots: " in result
-
-    # The next delegation can change the workflow again.
-    backend.add(select("book_appointment"), say("Which time would you like?"))
-    await feed(call, receptionist("Two p.m. today."), caller("Book the latter"), delegation_created("item_3"))
-    await settle(call)
-    assert delegation.current_workflow(call) == "book_appointment"
+    assert "Result of get_office_info: " in result
