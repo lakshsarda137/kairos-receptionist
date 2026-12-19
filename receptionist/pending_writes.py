@@ -53,6 +53,7 @@ from __future__ import annotations
 
 import dataclasses
 import json
+import re
 from dataclasses import dataclass, field
 from typing import Any, Mapping, Sequence
 
@@ -68,6 +69,8 @@ CONFIRMATION_REQUIRED = "confirmation_required"
 CONFIRMATION_STILL_REQUIRED = "confirmation_still_required"
 # The caller asked for several changes. The server asks for the yes to this change after the change before.
 CHANGE_WAITS_FOR_TURN = "change_waits_for_turn"
+# The write has no value or a wrong value for a required detail, so the server does not store the write.
+DETAILS_MISSING = "details_missing"
 
 CALLER = "caller"
 RECEPTIONIST = "receptionist"
@@ -257,6 +260,27 @@ class PendingWrites:
         stored = self.current
         self.current = None
         return stored
+
+
+def missing_details(parameters: Mapping[str, Any], arguments: Mapping[str, Any]) -> list[str]:
+    """Return each required argument that is absent, is empty or does not match the "pattern" of the JSON Schema."""
+    missing = []
+    for name in parameters.get("required", []):
+        value = arguments.get(name)
+        pattern = parameters.get("properties", {}).get(name, {}).get("pattern")
+        if value is None or (isinstance(value, str) and (not value.strip() or (pattern and not re.search(pattern, value.strip())))):
+            missing.append(name)
+    return missing
+
+
+def details_missing_result(tool_name: str, missing: Sequence[str]) -> dict[str, Any]:
+    """Return the tool result for a write without a required detail. The caller must give the detail first."""
+    return {
+        "ok": False,
+        "error_code": DETAILS_MISSING,
+        "missing": list(missing),
+        "error": f"The server did not store the {tool_name} request. Ask the caller for: {', '.join(missing)}. Then call {tool_name} again.",
+    }
 
 
 def confirmation_request(tool_name: str, arguments: Mapping[str, Any]) -> dict[str, Any]:

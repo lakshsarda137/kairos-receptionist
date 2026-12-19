@@ -595,7 +595,9 @@ async def test_every_request_gets_the_tools_of_every_workflow_and_the_first_requ
         assert name in first["prompt"]
     # The response named the task, so the follow-up request gets the prompt of the workflow.
     assert follow_up["kind"] == "results"
-    assert follow_up["prompt"].startswith(delegation.workflow_set.select("book_appointment").prompt)
+    assert delegation.workflow_set.select("book_appointment").prompt in follow_up["prompt"]
+    # Every backend request has the emergency rules.
+    assert all("call 911 now" in request["prompt"] for request in backend.requests)
     assert delegation.current_workflow(call) == "book_appointment"
 
 
@@ -636,7 +638,7 @@ async def test_a_later_delegation_skips_the_selection_step(backend):
     await settle(call)
 
     assert backend.requests[count]["kind"] == "respond"
-    assert backend.requests[count]["prompt"].startswith(delegation.workflow_set.select("book_appointment").prompt)
+    assert delegation.workflow_set.select("book_appointment").prompt in backend.requests[count]["prompt"]
 
 
 async def test_the_backend_request_holds_the_stored_transcript(backend):

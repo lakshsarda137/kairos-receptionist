@@ -420,19 +420,13 @@ def test_save_staff_summary_keeps_the_summary_in_memory():
     assert saved[0]["patient_id"] == patient["patient_id"]
 
 
-def test_save_staff_summary_without_optional_fields_is_accepted():
-    result = STORE.save_staff_summary(summary="Caller wants a call back from the office manager.")
-    assert result["ok"] is True
-    assert STORE.saved_summaries()[0]["caller_name"] is None
-
-
 def test_save_staff_summary_with_empty_text_returns_an_error_result():
-    assert_error(STORE.save_staff_summary(summary="  "), "invalid_argument")
+    assert_error(STORE.save_staff_summary("  ", "Ana Testcaller", "555-0199"), "invalid_argument")
     assert STORE.saved_summaries() == []
 
 
 def test_save_staff_summary_with_unknown_patient_returns_an_error_result():
-    result = STORE.save_staff_summary(summary="Question about an invoice.", patient_id="patient-unknown")
+    result = STORE.save_staff_summary("Question about an invoice.", "Ana Testcaller", "555-0199", patient_id="patient-unknown")
     assert_error(result, "unknown_patient")
 
 
@@ -447,7 +441,7 @@ def test_write_tools_do_not_change_the_data_files_on_disk():
     assert STORE.book_appointment(patient_id=patient_id, slot_id=free[0])["ok"] is True
     assert STORE.reschedule_appointment(appointment_id=appointments[0]["appointment_id"], new_slot_id=free[1])["ok"]
     assert STORE.cancel_appointment(appointment_id=appointments[1]["appointment_id"])["ok"] is True
-    assert STORE.save_staff_summary(summary="Caller asks for the office manager.")["ok"] is True
+    assert STORE.save_staff_summary("Caller asks for the office manager.", "Ana Testcaller", "555-0199")["ok"] is True
     assert STORE.create_patient(**NEW_PATIENT)["ok"] is True
     assert data_file_hashes() == before
 
@@ -455,7 +449,7 @@ def test_write_tools_do_not_change_the_data_files_on_disk():
 def test_reset_restores_the_sample_data_and_clears_the_summaries():
     appointment = load_data("appointments.json")[0]
     STORE.cancel_appointment(appointment_id=appointment["appointment_id"])
-    STORE.save_staff_summary(summary="Caller asks for the office manager.")
+    STORE.save_staff_summary("Caller asks for the office manager.", "Ana Testcaller", "555-0199")
     STORE.reset()
     assert [slot["slot_id"] for slot in STORE.list_open_slots()["slots"]] == open_slot_ids()
     assert STORE.saved_summaries() == []

@@ -1,4 +1,5 @@
 [
   {"appointment_id": "appointment-1", "patient_id": "patient-1", "slot_id": "slot-2", "reason": "Cleaning and exam"},
-  {"appointment_id": "appointment-2", "patient_id": "patient-3", "slot_id": "slot-6", "reason": "Filling"}
+  {"appointment_id": "appointment-2", "patient_id": "patient-3", "slot_id": "slot-6", "reason": "Filling"},
+  {"appointment_id": "appointment-3", "patient_id": "patient-5", "slot_id": "slot-9", "reason": "Checkup"}
 ]

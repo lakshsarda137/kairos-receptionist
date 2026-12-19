@@ -113,7 +113,7 @@ async def test_each_tool_is_called_by_name_through_the_tool_set_and_returns_samp
     cancelled = await tool_set.call("cancel_appointment", {"appointment_id": appointments[1]["appointment_id"]})
     assert cancelled["ok"] is True
 
-    saved = await tool_set.call("save_staff_summary", {"summary": "Caller asks for the office manager."})
+    saved = await tool_set.call("save_staff_summary", {"summary": "Caller asks for the office manager.", "caller_name": "Ana Testcaller", "callback_number": "555-0199"})
     assert saved["ok"] is True
 
     created = await tool_set.call(

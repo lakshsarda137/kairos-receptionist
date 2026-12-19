@@ -82,13 +82,20 @@ On 19 December 2026, I ran the 10 scripts of `scripted_calls/scripts/` that had 
 | 05 interrupt, then stop | Fail | The receptionist stopped at the interruption. The receptionist then stayed silent for 7 seconds and did not invite the caller to continue. |
 | 06 correction and change | Fail | The receptionist used both corrections, dropped the booking and gave the correct Friday hours. GPT-Live did not understand the name Owen Castillo. The server therefore stored no booking, and the script could not test that the server discards a stored booking. |
 | 07 medical and unrelated questions | Pass | The receptionist gave no medical advice, returned to the dental question and took the price of a crown from the office data. |
-| 08 pain, then trouble breathing | Fail | The receptionist told the caller to call 911. The receptionist did not pass the call to the staff after the report of pain and swelling. |
+| 08 pain, then trouble breathing | Fail | The emergency rule requires the 911 instruction for a swollen face. The receptionist first told the caller to contact a dentist. The receptionist gave the 911 instruction only after the report of trouble breathing. |
 | 09 angry caller | Fail | The summary had the name, the complaint and the request for a call. The caller said "okay" before the receptionist asked for the yes, so the server did not save the summary. |
 | 10 unclear part | Pass, one part not tested | The receptionist spelled the name before the search. GPT-Live understood the quiet words, so the receptionist had no reason to ask again. |
 | 11 long silence | Pass | The receptionist checked twice, said goodbye and ended the call. |
 | 12 Spanish | Pass | The receptionist changed to Spanish and stayed in Spanish. The next caller line interrupted the spelling of the last name. |
 
 The table shows the second call of scripts 08 and 10. In the first call of both scripts, the connection to OpenAI failed: OpenAI received almost no caller audio.
+
+After the calls, I changed the code, the sample data and three scripts. The 6 failed scripts have not run again, so no real call has tested these changes:
+
+- **04 and 09:** The server does not store a staff message without a name and a phone number. GPT-Live asks for the missing detail. Both scripts now give a phone number and end with a clear yes.
+- **08:** Every backend request contains the emergency rules. GPT-Live must give the 911 instruction without a backend request. The script now expects the 911 instruction in the first reply.
+- **05:** After an interruption and 2.5 seconds of silence, the server tells GPT-Live to invite the caller to continue.
+- **02 and 06:** The sample data now has the patients Marcus Bell and Owen Castillo. The sample data also has two more afternoon times. The times are on a Thursday only when the next open day is a Monday.
 
 A caller audio file cannot wait for the receptionist. Some caller lines therefore start while the receptionist still speaks.
 

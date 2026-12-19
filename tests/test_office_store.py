@@ -119,7 +119,7 @@ def test_an_unknown_office_topic_returns_an_error(store):
 
 
 def test_save_staff_summary_is_kept_until_reset(store):
-    assert store.save_staff_summary("The caller needs a call back.")["ok"] is True
+    assert store.save_staff_summary("The caller needs a call back.", "Ana Testcaller", "555-0199")["ok"] is True
     assert len(store.saved_summaries()) == 1
     store.reset()
     assert store.saved_summaries() == []

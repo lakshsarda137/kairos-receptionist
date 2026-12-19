@@ -6,7 +6,7 @@ on average. direct_text() gives GPT-Live the facts of the tool results, and GPT-
 
 direct_text() decides from the tool records and the results. The backend model gives no mark, and no rule names a workflow.
 direct_text() returns None when the backend model must continue. The cases are:
-1. A tool failed, or a result has "ok": False for another reason than the confirmation of the caller.
+1. A tool failed, or a result has "ok": False for another reason than the confirmation of the caller or a missing detail.
 2. Every result comes from a tool with needs_next_step=True, such as find_patient. Such a result only prepares another tool.
 3. Every lookup repeats an earlier lookup of the call. The results have nothing new, so another step must follow.
 4. A stored change has an ID that no tool result of the call explains. The server cannot read the detail to the caller.
@@ -21,7 +21,7 @@ from __future__ import annotations
 from typing import Any, Mapping, Sequence
 
 from receptionist.backend import ToolCall, ToolResult
-from receptionist.pending_writes import CHANGE_WAITS_FOR_TURN, CONFIRMATION_REQUIRED, CONFIRMATION_STILL_REQUIRED, same_details
+from receptionist.pending_writes import CHANGE_WAITS_FOR_TURN, CONFIRMATION_REQUIRED, CONFIRMATION_STILL_REQUIRED, DETAILS_MISSING, same_details
 from receptionist.tool_text import result_text, spoken_value, without_contact_details
 from receptionist.tools import ToolSet
 
@@ -36,6 +36,10 @@ UNCLEAR_REPLY_TEXT = (
     "Otherwise read the details again, and ask the caller to say yes. {details}"
 )
 NO_REPLY_TEXT = "The office system has not made the change, because the caller has not said yes. Ask the caller to say yes to the details. {details}"
+MISSING_TEXT = (
+    "The office system has not stored the change, because details are missing: {missing}. Ask the caller for the {first} in one short "
+    "question. Ask for one detail at a time. When the caller has given every detail, delegate again."
+)
 NEXT_CHANGE_TEXT = (
     "The caller also asked for another change. The other change is not made. The office system asks about the other change after the yes "
     "to the first change. {details}"
@@ -168,6 +172,10 @@ def direct_text(
         output = tool_result.output
         if isinstance(output, dict) and output.get("ok") is False:
             if output.get("error_code") == "not_requested":
+                continue
+            if output.get("error_code") == DETAILS_MISSING:
+                names = [name.replace("_", " ") for name in output["missing"]]
+                texts.append(MISSING_TEXT.format(missing=", ".join(names), first=names[0]))
                 continue
             if output.get("error_code") not in (CONFIRMATION_REQUIRED, CONFIRMATION_STILL_REQUIRED, CHANGE_WAITS_FOR_TURN):
                 return None

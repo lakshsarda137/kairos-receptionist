@@ -79,6 +79,10 @@ def clean_text(value: Any) -> str | None:
     return text or None
 
 
+# At least 7 digits, with any other characters between the digits, or the word "refused".
+PHONE_PATTERN = r"^(?:(?:\D*\d){7,}\D*|refused)$"
+
+
 def schema(properties: dict, required: list[str]) -> dict:
     """Return a JSON Schema object with the given properties and the given required fields."""
     return {
@@ -475,8 +479,8 @@ class OfficeStore:
     def save_staff_summary(
         self,
         summary: str,
-        caller_name: str | None = None,
-        callback_number: str | None = None,
+        caller_name: str,
+        callback_number: str,
         patient_id: str | None = None,
     ) -> dict[str, Any]:
         """Save a written summary of the call for staff in memory and return the ID of the summary."""
@@ -685,17 +689,24 @@ def office_tools(store: OfficeStore) -> list[Tool]:
                         "type": "string",
                         "description": "A few sentences for staff: what the caller needs and what the receptionist already did.",
                     },
-                    "caller_name": {"type": "string", "description": "Optional. The name of the caller."},
+                    "caller_name": {
+                        "type": "string",
+                        "description": "The name that the caller gave. Never guess the name. Leave the text empty when the caller has not given the name.",
+                    },
                     "callback_number": {
                         "type": "string",
-                        "description": "Optional. The phone number for the call back.",
+                        "pattern": PHONE_PATTERN,
+                        "description": (
+                            "The phone number that the caller gave for the call back, in digits. Never guess the number. Leave the text empty "
+                            "when the caller has not given the number. Write \"refused\" only when the caller does not want to give a number."
+                        ),
                     },
                     "patient_id": {
                         "type": "string",
                         "description": "Optional. The patient ID from find_patient, when the caller is a known patient.",
                     },
                 },
-                ["summary"],
+                ["summary", "caller_name", "callback_number"],
             ),
             access=WRITE,
             function=store.save_staff_summary,

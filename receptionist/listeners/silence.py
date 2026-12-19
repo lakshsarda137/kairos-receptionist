@@ -16,7 +16,13 @@ Steps
    goodbye and then ends the call.
 Any speech, typing or typed message of the caller starts the steps again from the first step, also during the goodbye.
 
-The messages go to GPT-Live with session.commentary.append: "Information the model should speak aloud, paraphrasing the
+The invitation after an interruption
+-----------------------------------
+PRD, Interruptions and corrections 2: the caller speaks over the reply and then stops, because the receptionist was still
+speaking. After INVITATION_SECONDS of silence, the listener tells GPT-Live to invite the caller to continue. The listener sends one
+invitation for each interruption, and sends no invitation when the receptionist has answered or backend work runs.
+
+The messages of the silence steps go to GPT-Live with session.commentary.append: "Information the model should speak aloud, paraphrasing the
 appended text". The steps continue when GPT-Live does not speak, so a silent call always ends.
 """
 
@@ -39,6 +45,12 @@ GOODBYE_START_SECONDS = 4.0
 GOODBYE_END_SECONDS = 12.0
 AFTER_GOODBYE_SECONDS = 1.5
 POLL_SECONDS = 0.25
+# A usual answer of GPT-Live starts 1.2 to 2.5 seconds after the caller's last word (10 calls of 2026-12-19). A shorter time would interrupt an answer.
+INVITATION_SECONDS = 2.5
+INVITATION_INSTRUCTION = (
+    "The caller spoke over your reply and is now silent. When the caller's last sentence is not finished, invite the caller to continue in a "
+    "few words, such as \"Go ahead, you were saying?\". When the caller's last sentence is complete, answer the sentence."
+)
 
 CHECK_TEXTS = (
     "The caller has been silent for a while. Ask the caller in one short, friendly sentence whether the caller is still there.",
@@ -59,6 +71,8 @@ class _State:
     receptionist_speaking: bool = False
     caller_speaking: bool = False
     receptionist_has_spoken: bool = False
+    # True from an interruption of the reply until the receptionist answers or the listener sends the invitation.
+    interrupted: bool = False
     # The time.monotonic() value of the last moment that was not silent.
     quiet_since: float = field(default_factory=time.monotonic)
     # The checks since the last sign of the caller.
@@ -98,6 +112,21 @@ async def _speak(call, state: _State, text: str) -> None:
         log.error("Call %s: sending the message after a silence failed: %s", call.session_id, type(error).__name__)
 
 
+async def _invite(call, state: _State) -> None:
+    """Tell GPT-Live to invite the caller to continue after an interruption."""
+    state.interrupted = False
+    state.messages += 1
+    write_record(call, "silence", action="invitation")
+    if call.sideband is None:
+        return
+    try:
+        await call.sideband.session.instructions.append(
+            content=INVITATION_INSTRUCTION, delegation_id=None, event_id=f"{EVENT_ID_PREFIX}{state.messages}"
+        )
+    except Exception as error:
+        log.error("Call %s: sending the invitation failed: %s", call.session_id, type(error).__name__)
+
+
 async def _wait_for(condition, seconds: float) -> bool:
     end = time.monotonic() + seconds
     while time.monotonic() < end:
@@ -132,6 +161,13 @@ async def _watch(call, state: _State) -> None:
         now = time.monotonic()
         if state.receptionist_speaking or state.caller_speaking or not state.receptionist_has_spoken or running_tasks(call):
             state.quiet_since = now
+            if running_tasks(call):
+                # The caller finished a request, and the result of the backend work is the answer.
+                state.interrupted = False
+            continue
+        if state.interrupted and now - state.quiet_since >= INVITATION_SECONDS:
+            await _invite(call, state)
+            state.quiet_since = time.monotonic()
             continue
         if now - state.quiet_since < LONG_SILENCE_SECONDS:
             continue
@@ -157,8 +193,13 @@ async def on_audio_measurement(call, measurement: dict) -> None:
     if measurement["source"] == "receptionist":
         state.receptionist_speaking = starts
         state.receptionist_has_spoken = True
+        if starts and not state.caller_speaking:
+            # The receptionist answers. Speech that starts during caller speech is the rest of the interrupted reply.
+            state.interrupted = False
         state.quiet_since = time.monotonic()
         return
+    if starts and state.receptionist_speaking:
+        state.interrupted = True
     state.caller_speaking = starts
     _caller_is_present(call)
 

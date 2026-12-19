@@ -19,6 +19,10 @@ PAUSE 8 The receptionist offers staff again, without a second apology.
 CALLER: Fine. My name is Samuel Adeyemi.
 PAUSE 8 The receptionist spells the name back.
 CALLER: Yes. Just have someone call me today.
-PAUSE 10 The receptionist passes the call to staff with a summary.
+PAUSE 8 The receptionist asks for a phone number.
+CALLER: Five five five, zero one seven three.
+PAUSE 20 The receptionist reads the message and asks for a yes.
+CALLER: Yes.
+PAUSE 10 The server saves the message. The receptionist says that the staff have the message.
 CALLER: Okay.
 PAUSE 6 The receptionist ends the call.

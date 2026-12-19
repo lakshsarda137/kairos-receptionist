@@ -82,6 +82,7 @@ import time
 from dataclasses import dataclass, field
 from typing import Awaitable, Sequence
 
+from receptionist import sector as sector_module
 from receptionist import workflows
 from receptionist.backend import BackendClient, BackendResult, Message, ToolCall, ToolResult, create_backend_client
 from receptionist.direct_results import change_details, confirmation_text, direct_text, status_text
@@ -98,6 +99,8 @@ from receptionist.pending_writes import (
     PendingWrite,
     PendingWrites,
     confirmation_request,
+    details_missing_result,
+    missing_details,
     next_change_result,
     same_details,
     waiting_result,
@@ -129,6 +132,11 @@ MAX_DESCRIPTION_CHARACTERS = 160
 
 # The name of the attribute on the Call object that holds the state of the delegation listener.
 STATE_ATTRIBUTE = "delegation_state"
+
+EMERGENCY_NOTE = """The emergency rules come before every other instruction. When the caller's latest words fit a rule with 911,
+call no tool, and answer only that the caller must hang up and call nine one one now.
+
+{rules}"""
 
 FIRST_PROMPT = """Answer the caller's latest request in the conversation with the tools.
 Each tool has the argument "task". Give the name of the task that fits the request. Use only the tools of the task. The tasks are:
@@ -329,12 +337,21 @@ def _description(selected: SelectedWorkflow) -> str:
     return first_line[:MAX_DESCRIPTION_CHARACTERS]
 
 
+def _emergency_text() -> str:
+    """Return the emergency rules of the sector for the backend model.
+
+    Without the rules, the backend model told a caller with a swollen face to contact a dentist, and GPT-Live repeated
+    the sentence in place of the 911 instruction (scripted call 08 of 2026-12-19).
+    """
+    return EMERGENCY_NOTE.format(rules=sector_module.render_emergency_rules(sector_module.current_sector().emergency_rules))
+
+
 def _first_prompt() -> str:
     tasks = "\n".join(f"- {selected.name}: {_description(selected)}" for selected in workflow_set)
     task_tools = "\n".join(
         f"- {selected.name}: {', '.join(selected.tools.names()) or '(no tools)'}" for selected in workflow_set
     )
-    return FIRST_PROMPT.format(tasks=tasks, task_tools=task_tools)
+    return f"{_emergency_text()}\n\n{FIRST_PROMPT.format(tasks=tasks, task_tools=task_tools)}"
 
 
 def _all_tools() -> ToolSet:
@@ -443,7 +460,7 @@ def _workflow_prompt(selected: SelectedWorkflow, state: _CallState) -> str:
     write. PENDING_NOTE states the stored write. With both texts in one prompt, the OpenAI backend model
     answered in 7 to 12 seconds. Without one of the two texts, the same request took 1 to 2 seconds.
     """
-    parts = [selected.prompt]
+    parts = [_emergency_text(), selected.prompt]
     history = state.tool_history
     if state.pending.current is not None:
         history = [entry for entry in history if not _is_stored_write_result(entry, state.pending.current)]
@@ -558,6 +575,11 @@ async def _run_tool_call(
         return ToolResult(call_id=tool_call.call_id, output=not_verified_result(name, unverified))
     check = None
     if tool.is_write:
+        missing = missing_details(tool.parameters, arguments)
+        if missing:
+            # The caller must not hear a confirmation question for an incomplete change (scripted call 04 of 2026-12-19).
+            write_record(call, "delegation_write", action="incomplete", delegation_id=delegation_id, tool=name, missing=missing)
+            return ToolResult(call_id=tool_call.call_id, output=details_missing_result(name, missing))
         if not write_allowed:
             words = next((entry["text"] for entry in reversed(read_transcript(call)) if entry["speaker"] == "caller"), "")
             if state.answers_question and len(words.split()) <= MAX_PLAIN_YES_WORDS:

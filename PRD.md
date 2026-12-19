@@ -107,7 +107,7 @@ OpenAI's documentation says application code must check a required confirmation.
 
 ### Emergencies and distress
 
-1. For severe pain, bleeding or swelling, the receptionist acknowledges the problem and passes the call to staff with a summary.
+1. For severe pain, bleeding or swelling, the receptionist acknowledges the problem and passes the call to staff with a summary. When an emergency rule of the practice type requires 911, such as for a swollen face, the 911 instruction comes first.
 2. For trouble breathing or another danger to life, the receptionist tells the caller to call 911.
 3. For an angry caller, the receptionist acknowledges the complaint once, uses no humor and offers staff.
 

@@ -142,7 +142,7 @@ async def test_a_verified_caller_cancels_the_own_appointment_and_no_other_appoin
     await feed(call, receptionist(READING))
     await delegate(call, backend, 2, "Yes, please.", calls(own))
     assert outputs_of(call, "cancel_appointment")[-1]["ok"] is True
-    assert appointment_ids() == [OTHER_APPOINTMENT["appointment_id"]]
+    assert APPOINTMENT["appointment_id"] not in appointment_ids() and OTHER_APPOINTMENT["appointment_id"] in appointment_ids()
 
 
 async def test_an_id_verified_in_one_call_is_refused_in_another_call(backend):
