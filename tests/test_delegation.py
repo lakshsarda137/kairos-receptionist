@@ -327,6 +327,37 @@ async def read_and_hear_yes(call):
     await feed(call, receptionist(READING), caller("Yes, please."))
 
 
+# ---------------------------------------------------------------- the start of a call
+
+
+async def test_the_start_of_a_call_opens_the_backend_connection_without_a_wait(backend):
+    opened = asyncio.Event()
+
+    async def warm_up():
+        await asyncio.sleep(0.05)
+        opened.set()
+
+    backend.warm_up = warm_up
+    call = make_call()
+    started = time.perf_counter()
+    await delegation.on_call_start(call)
+    assert time.perf_counter() - started < 0.04
+    await asyncio.wait_for(opened.wait(), timeout=1)
+    assert backend.requests == []
+
+
+async def test_a_failed_start_of_the_connection_does_not_stop_the_call(backend):
+    async def warm_up():
+        raise RuntimeError("no network")
+
+    backend.warm_up = warm_up
+    call = make_call()
+    await start(call)
+    await asyncio.sleep(0)
+    await first_booking_request(call, backend)
+    assert delegation.pending_write(call) is not None
+
+
 # ---------------------------------------------------------------- the confirmation check
 
 

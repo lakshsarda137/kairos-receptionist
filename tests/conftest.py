@@ -26,6 +26,15 @@ def temporary_log_folder(tmp_path, monkeypatch):
     monkeypatch.setenv("RECEPTIONIST_LOG_FOLDER", str(tmp_path / "logs"))
 
 
+@pytest.fixture(autouse=True)
+def no_warm_up_request(monkeypatch):
+    """The delegation listener opens the connection to OpenAI at the start of each call. No test opens the connection."""
+    async def warm_up(self):
+        pass
+
+    monkeypatch.setattr("receptionist.backend.openai_client.OpenAIBackendClient.warm_up", warm_up, raising=False)
+
+
 @pytest.fixture
 def real_current_sector():
     """Return the current_sector() function of receptionist/sector.py, which reads the setting SECTOR."""

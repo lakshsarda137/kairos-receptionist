@@ -21,6 +21,9 @@ Use of a backend client
    The delegation runner then calls client.send_tool_results(result, tool_results).
    send_tool_results() sends the follow-up request and returns a new BackendResult record.
 
+4. A client can have the method warm_up(). The delegation runner calls warm_up() at the start of each call.
+   The OpenAI client then opens the connection. The Bedrock client has no such method.
+
 Date in each request
 --------------------
 Each provider module puts the current weekday and date before the prompt of every request.

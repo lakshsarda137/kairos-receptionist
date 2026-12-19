@@ -225,6 +225,8 @@ class _CallState:
     # The patient IDs and the appointment IDs that the caller can use in this call.
     verified: VerifiedIds = field(default_factory=VerifiedIds)
     running: dict[str, _Running] = field(default_factory=dict)
+    # The task that opens the backend connection at the start of the call. The record keeps the task alive.
+    warm_up: asyncio.Task | None = None
     seen: set[str] = field(default_factory=set)
     started: int = 0
     # The number of characters of caller text at the start of the last delegation.
@@ -677,8 +679,19 @@ async def _run(call, delegation_id: str, number: int) -> None:
 # ---------------------------------------------------------------- listener functions
 
 
+async def _warm_up() -> None:
+    """Create the backend client and open the connection, so the first backend request of the call does not wait for both."""
+    try:
+        warm_up = getattr(_backend(), "warm_up", None)
+        if warm_up is not None:
+            await warm_up()
+    except Exception as error:
+        log.info("The backend connection did not open at the start of the call: %s", type(error).__name__)
+
+
 async def on_call_start(call) -> None:
-    _state(call)
+    """Create the state of the call. Open the backend connection in a task, so the start of the call does not wait."""
+    _state(call).warm_up = asyncio.create_task(_warm_up(), name="backend warm-up")
 
 
 async def on_session_event(call, event: dict) -> None:

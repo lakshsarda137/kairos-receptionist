@@ -18,6 +18,7 @@ Format sources
 from __future__ import annotations
 
 import json
+import logging
 import time
 from typing import Any, Sequence
 
@@ -39,6 +40,12 @@ from receptionist.settings import Settings
 from receptionist.tools.loader import Tool, ToolSet
 
 PROVIDER = "openai"
+
+log = logging.getLogger(__name__)
+
+# The time in seconds that an idle connection stays open. The default is 5 seconds, and the turns of a call are further apart.
+# A new connection added about 0.25 seconds to a request on 19 December 2026.
+KEEPALIVE_SECONDS = 600.0
 
 
 def tool_description(tool: Tool) -> dict[str, Any]:
@@ -83,11 +90,23 @@ class OpenAIBackendClient:
         self.reasoning_effort = settings.openai_reasoning_effort
         if client is None:
             # The import is here, so a Bedrock-only setup does not import the OpenAI client.
-            from openai import AsyncOpenAI
+            import httpx2
+            import openai
 
-            client = AsyncOpenAI(api_key=settings.openai_api_key)
+            # httpx2 is the HTTP library of the OpenAI package. The other two limits are the limits of the OpenAI package.
+            limits = httpx2.Limits(max_connections=1000, max_keepalive_connections=100, keepalive_expiry=KEEPALIVE_SECONDS)
+            client = openai.AsyncOpenAI(
+                api_key=settings.openai_api_key, http_client=openai.DefaultAsyncHttpxClient(limits=limits)
+            )
         # The client must have an async method responses.create(), as AsyncOpenAI has.
         self.client = client
+
+    async def warm_up(self) -> None:
+        """Open the connection to OpenAI before the first backend request. The request reads the model record and uses no tokens."""
+        try:
+            await self.client.models.retrieve(self.model)
+        except Exception as error:
+            log.info("The connection to OpenAI did not open at the start of the call: %s", type(error).__name__)
 
     async def respond(self, prompt: str, conversation: Sequence[Message], tools: ToolSet, last_instruction: str = "") -> BackendResult:
         """Send the prompt, the conversation and the tool descriptions. Return the response of the backend model."""

@@ -102,6 +102,10 @@ def make_settings(provider: str = "openai") -> Settings:
     )
 
 
+# conftest.py replaces warm_up() in each test. The name keeps the real method.
+REAL_WARM_UP = getattr(OpenAIBackendClient, "warm_up", None)
+
+
 # ---------------------------------------------------------------------------
 # Fake OpenAI client. The response shape follows the function calling guide:
 # https://developers.openai.com/api/docs/guides/function-calling
@@ -348,6 +352,29 @@ async def test_the_last_instruction_of_a_bedrock_request_is_the_end_of_the_syste
     result = await backend.respond(PROMPT, CONVERSATION, make_tools(), last_instruction="Call every tool now.")
     assert fake.requests[0]["system"][0]["text"].endswith("Call every tool now.")
     assert "Call every tool now." not in result.prompt
+
+
+async def test_the_openai_client_keeps_an_idle_connection_open(monkeypatch):
+    """The turns of a call are more than 5 seconds apart. The default setting closes an idle connection after 5 seconds."""
+    import openai
+
+    seen = []
+    real = openai.DefaultAsyncHttpxClient
+    monkeypatch.setattr(openai, "DefaultAsyncHttpxClient", lambda **options: seen.append(options) or real(**options))
+    OpenAIBackendClient(make_settings("openai"))
+    assert seen[0]["limits"].keepalive_expiry >= 600
+
+
+async def test_warm_up_reads_the_model_record_and_ignores_an_error():
+    asked = []
+
+    async def retrieve(model):
+        asked.append(model)
+        raise ConnectionError("no network")
+
+    client = SimpleNamespace(models=SimpleNamespace(retrieve=retrieve))
+    await REAL_WARM_UP(OpenAIBackendClient(make_settings("openai"), client=client))
+    assert asked == ["gpt-5-mini"]
 
 
 async def test_openai_response_with_several_function_calls_returns_each_call():
