@@ -58,6 +58,29 @@ The numbers of 19 December are from one booking call with a scripted audio file 
 
 Four changes of 19 December shortened the tool turns: the two decisions about backend requests in the table above, one response that calls the patient lookup together with the other lookups, and one OpenAI connection that stays open for the whole call.
 
+## Scripted calls
+
+On 19 December 2026, I ran the 10 scripts of `scripted_calls/scripts/` that had never run. Each call used the real GPT-Live and the real backend model. The caller was an audio file. Each script file lists the correct responses. A call passes only when every listed response happened.
+
+3 calls passed, 1 call passed with one part not tested, and 6 calls failed.
+
+| Script | Result | What happened |
+|---|---|---|
+| 02 reschedule, then cancel | Fail | `find_patient` found no record, because the sample data has no patient Marcus Bell. The server moved and cancelled nothing. |
+| 04 staff message | Fail | The receptionist did not ask for the name and did not spell the name. The caller never said yes to the message, so the server did not save the message. |
+| 05 interrupt, then stop | Fail | The receptionist stopped at the interruption. The receptionist then stayed silent for 7 seconds and did not invite the caller to continue. |
+| 06 correction and change | Fail | The receptionist used both corrections, dropped the booking and gave the correct Friday hours. GPT-Live did not understand the name Owen Castillo. The server therefore stored no booking, and the script could not test that the server discards a stored booking. |
+| 07 medical and unrelated questions | Pass | The receptionist gave no medical advice, returned to the dental question and took the price of a crown from the office data. |
+| 08 pain, then trouble breathing | Fail | The receptionist told the caller to call 911. The receptionist did not pass the call to the staff after the report of pain and swelling. |
+| 09 angry caller | Fail | The summary had the name, the complaint and the request for a call. The caller said "okay" before the receptionist asked for the yes, so the server did not save the summary. |
+| 10 unclear part | Pass, one part not tested | The receptionist spelled the name before the search. GPT-Live understood the quiet words, so the receptionist had no reason to ask again. |
+| 11 long silence | Pass | The receptionist checked twice, said goodbye and ended the call. |
+| 12 Spanish | Pass | The receptionist changed to Spanish and stayed in Spanish. The next caller line interrupted the spelling of the last name. |
+
+The table shows the second call of scripts 08 and 10. In the first call of both scripts, the connection to OpenAI failed: OpenAI received almost no caller audio.
+
+A caller audio file cannot wait for the receptionist. Some caller lines therefore start while the receptionist still speaks.
+
 ## Known limits
 
 - One read tool turn of 19 December took 5.8 seconds. The backend model repeated a lookup and then wrote a sentence, so the turn needed 3 backend requests.

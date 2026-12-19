@@ -1,6 +1,6 @@
 # Cost estimate for one run of the scripted calls
 
-One run of the full set of 12 scripted calls costs about $0.84 in GPT-Live session time. The backend model is charged separately and is not included.
+One run of the full set of 12 scripted calls costs about $0.89 in GPT-Live session time. The backend model is charged separately and is not included.
 
 ## Price
 
@@ -20,21 +20,21 @@ The audio lengths are the lengths of the WAV files in `scripted_calls/audio/`, m
 
 | Audio file | Audio (seconds) | Session time (seconds) | Cost (US dollars) |
 |---|---:|---:|---:|
-| 01_book_appointment.wav | 86.5 | 96.5 | 0.0805 |
-| 02_reschedule_then_cancel.wav | 101.6 | 111.6 | 0.0930 |
-| 03_office_questions.wav | 87.4 | 97.4 | 0.0812 |
+| 01_book_appointment.wav | 94.6 | 104.6 | 0.0872 |
+| 02_reschedule_then_cancel.wav | 111.5 | 121.5 | 0.1013 |
+| 03_office_questions.wav | 102.2 | 112.2 | 0.0935 |
 | 04_staff_message.wav | 72.1 | 82.1 | 0.0684 |
 | 05_interrupt_then_stop.wav | 58.0 | 68.0 | 0.0567 |
-| 06_correction_and_change.wav | 81.6 | 91.6 | 0.0764 |
+| 06_correction_and_change.wav | 91.1 | 101.1 | 0.0842 |
 | 07_medical_and_unrelated.wav | 57.4 | 67.4 | 0.0562 |
 | 08_pain_then_breathing.wav | 54.5 | 64.5 | 0.0538 |
 | 09_angry_caller.wav | 68.4 | 78.4 | 0.0653 |
-| 10_unclear_part.wav | 72.4 | 82.4 | 0.0687 |
+| 10_unclear_part.wav | 79.9 | 89.9 | 0.0749 |
 | 11_long_silence.wav | 72.9 | 82.9 | 0.0690 |
-| 12_spanish.wav | 73.0 | 83.0 | 0.0692 |
-| Full set | | 1005.9 | 0.8382 |
+| 12_spanish.wav | 80.8 | 90.8 | 0.0756 |
+| Full set | | 1063.3 | 0.8861 |
 
-The full set is 1005.9 seconds, or 16.8 minutes. 16.8 minutes at $0.05 per minute is $0.84.
+The full set is 1063.3 seconds, or 17.7 minutes. 17.7 minutes at $0.05 per minute is $0.89.
 
 The command `uv run python scripted_calls/run.py cost` prints the same table from the WAV files.
 
@@ -43,7 +43,7 @@ The command `uv run python scripted_calls/run.py cost` prints the same table fro
 1. The session runs for the whole audio file and the whole tail. Silence counts as active time.
 2. The page creates the session about 1 to 2 seconds after the runner clicks Start call. The page waits up to 2 seconds for network addresses first.
 3. The page waits up to 3 seconds for the session to close after End call.
-4. Assumptions 2 and 3 can add up to about 5 seconds to each call. With 5 more seconds per call, the full set is 1065.9 seconds and costs $0.89.
+4. Assumptions 2 and 3 can add up to about 5 seconds to each call. With 5 more seconds per call, the full set is 1123.3 seconds and costs $0.94.
 5. A call that the receptionist ends early costs less. Script 11 is the most likely script to end early.
 6. A session that is created but never starts may be billed for 15 seconds, which is $0.0125.
 7. No session is on standby, so the standby rate of $0.02 per minute does not apply.
@@ -55,8 +55,10 @@ The command `uv run python scripted_calls/run.py cost` prints the same table fro
 
 ## Two runs
 
-The PRD, Measurement item 3, plans one run after the main build and one run before the final version. Two runs of the full set cost about $1.68 in GPT-Live session time, or $1.78 with the extra 5 seconds per call.
+The PRD, Measurement item 3, plans one run after the main build and one run before the final version. Two runs of the full set cost about $1.77 in GPT-Live session time, or $1.87 with the extra 5 seconds per call.
 
 ## Checking the real cost
 
 The session sends a `session.usage.updated` event with the billed seconds (`docs/api_notes.md`, question 5). Each event replaces the previous total. The call log can show the last value of each call to compare with this estimate.
+
+On 19 December 2026, the 10 scripts 02 and 04 to 12 ran. Scripts 08 and 10 ran twice. The last value of each of the 12 calls adds up to 791 seconds, which costs $0.66.
