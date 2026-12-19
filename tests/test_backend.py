@@ -319,6 +319,18 @@ async def test_openai_request_and_follow_up_send_the_reasoning_effort_setting():
     assert [request["reasoning"] for request in fake.responses.requests] == [{"effort": "low"}, {"effort": "low"}]
 
 
+@pytest.mark.parametrize("effort, include", [("none", None), ("low", ["reasoning.encrypted_content"])])
+async def test_no_openai_request_stores_the_response_at_openai(effort, include):
+    """Storing the response added about 1 second to each request. Without storage, a follow-up needs the encrypted reasoning."""
+    fake = FakeOpenAIClient([TWO_OPENAI_CALLS, [openai_message("Done.")]])
+    settings = dataclasses.replace(make_settings("openai"), openai_reasoning_effort=effort)
+    backend = OpenAIBackendClient(settings, client=fake)
+    first = await backend.respond(PROMPT, CONVERSATION, make_tools())
+    await backend.send_tool_results(first, [ToolResult(call_id=item.call_id, output={"ok": True}) for item in first.tool_calls])
+    assert [request["store"] for request in fake.responses.requests] == [False, False]
+    assert [request.get("include") for request in fake.responses.requests] == [include, include]
+
+
 async def test_openai_response_with_several_function_calls_returns_each_call():
     backend = OpenAIBackendClient(make_settings("openai"), client=FakeOpenAIClient([TWO_OPENAI_CALLS]))
 

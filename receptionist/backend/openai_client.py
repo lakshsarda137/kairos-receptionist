@@ -107,7 +107,14 @@ class OpenAIBackendClient:
             "input": items,
             # OPENAI_REASONING_EFFORT in .env. Every request of a delegation, the follow-up requests too, sends the same value.
             "reasoning": {"effort": self.reasoning_effort},
+            # The default value of store is true: OpenAI saves the response before OpenAI answers. On 19 December 2026,
+            # the same request took 2.0 seconds with storage and 1.0 second without storage (8 requests each).
+            # No code reads a stored response. Each follow-up request sends every earlier item again.
+            "store": False,
         }
+        if self.reasoning_effort != "none":
+            # Without storage, OpenAI can read the reasoning items of the previous response only in the encrypted form.
+            request["include"] = ["reasoning.encrypted_content"]
         if len(tools):
             request["tools"] = [tool_description(tool) for tool in tools]
             # The default value is true. The request states the value, so a later default change does not
