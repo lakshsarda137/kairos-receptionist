@@ -13,18 +13,25 @@ The page sends two kinds of audio measurement to the server:
 The page sends one message for each text that the caller types:
 
     {"type": "caller.text", "time_ms": 1734100000789.0, "text": "I need a cleaning"}
-        receptionist/typed_text.py passes the text to the listeners and to GPT-Live.
+        receptionist/typed_text.py passes the text to the listeners and makes speech from the text.
 
 "time_ms" is milliseconds since 1 January 1970, from the clock of the page computer.
 The page and the server run on the same computer, so the two clocks agree.
 
-The server sends one kind of message to the page:
+The server sends three kinds of messages to the page:
 
     {"type": "turn.delay", "turn": 3, "reply_delay_ms": 640.0, "tool_delay_ms": null, "answer_ms": 640.0}
         The reply delay and the tool delay of one turn. A delay is null when the turn has no
         such delay, for example a turn that needs no tool.
+
+    {"type": "caller.speech", "wav": "UklGR..."}
+        The speech of one typed message: a WAV file in base64 text. The page puts the speech into the call.
+
+    {"type": "caller.speech_failed"}
+        The server could not make speech from a typed message.
 """
 
+import base64
 import inspect
 import json
 import logging
@@ -38,10 +45,12 @@ AUDIO_LEVEL = "audio.level"
 AUDIO_SPEECH = "audio.speech"
 CALLER_TEXT = "caller.text"
 TURN_DELAY = "turn.delay"
+CALLER_SPEECH = "caller.speech"
+CALLER_SPEECH_FAILED = "caller.speech_failed"
 
 SPEECH_SOURCES = ("caller", "receptionist")
 SPEECH_EDGES = ("start", "end")
-# The text box of the page has the same limit (maxlength in web/index.html). OpenAI accepts 500 tokens in one append.
+# The text box of the page has the same limit (maxlength in web/index.html). 500 characters are about 35 seconds of speech.
 MAX_CALLER_TEXT_CHARACTERS = 500
 
 # The functions that a listener module may define. Each function is optional.
@@ -70,6 +79,14 @@ def turn_delay(*, turn: int, reply_delay_ms: float | None, tool_delay_ms: float 
         "type": TURN_DELAY, "turn": int(turn), "reply_delay_ms": reply_delay_ms, "tool_delay_ms": tool_delay_ms,
         "answer_ms": answer_ms,
     }
+
+
+def caller_speech(wav: bytes) -> dict:
+    return {"type": CALLER_SPEECH, "wav": base64.b64encode(wav).decode("ascii")}
+
+
+def caller_speech_failed() -> dict:
+    return {"type": CALLER_SPEECH_FAILED}
 
 
 def _number(message: dict, key: str, low: float | None = None, high: float | None = None) -> float:

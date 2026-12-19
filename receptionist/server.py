@@ -25,7 +25,7 @@ from urllib.parse import urlsplit
 
 from aiohttp import WSMsgType, web
 
-from receptionist import typed_text
+from receptionist import speech, typed_text
 from receptionist.events import CALLER_TEXT, PageMessageError, call_listeners, parse_page_message
 from receptionist.listeners import load_listeners
 from receptionist.sector import Sector, current_sector
@@ -46,6 +46,7 @@ MAX_OFFER_BYTES = 200_000
 
 STATE = web.AppKey("state", dict)
 RELOADER = web.AppKey("reloader", asyncio.Task)
+VOICES = web.AppKey("voices", asyncio.Task)
 
 
 def _same_origin(request: web.Request) -> bool:
@@ -219,6 +220,19 @@ def main() -> None:
     app = create_app(settings)
     if arguments.check:
         return
+
+    async def prepare_voices(app: web.Application) -> None:
+        """Load the voices of the typed mode in a thread. The spoken mode works without the voices."""
+        async def prepare() -> None:
+            try:
+                await asyncio.to_thread(speech.prepare)
+                log.info("The voices of the typed mode are ready")
+            except Exception as error:
+                log.error("The voices of the typed mode did not load: %s: %s", type(error).__name__, error)
+
+        app[VOICES] = asyncio.create_task(prepare())
+
+    app.on_startup.append(prepare_voices)
     if not arguments.no_reload:
         # receptionist/reloader.py restarts the server after a change, when no call is active.
         from receptionist import reloader

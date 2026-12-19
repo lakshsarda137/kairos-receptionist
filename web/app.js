@@ -9,8 +9,9 @@
 // formats are in receptionist/events.py.
 //
 // The page has two modes. In the spoken mode, the page sends the microphone audio. In the typed mode,
-// the microphone is off and the page sends a silent audio track, because GPT-Live expects audio input during
-// the whole session. The page sends each typed message to the server. The server passes the text to GPT-Live.
+// the microphone is off and the page sends another audio track. The track is silent between the messages, because GPT-Live
+// expects audio input during the whole session. The page sends each typed message to the server. The server makes
+// speech from the text, and the page plays the speech into the track. No loudspeaker plays the speech.
 
 "use strict";
 
@@ -24,7 +25,7 @@
   const SPEECH_START_MS = 80;          // the level must stay above the start margin this long
   const CALLER_END_HOLD_MS = 600;      // silence that ends a period of caller speech
   const REPLY_END_HOLD_MS = 300;       // silence that ends a period of receptionist speech
-  const TYPED_MUTE_MAX_MS = 3000;      // longest mute of a reply after a typed message
+  const HEARD_TAIL_MS = 2000;          // GPT-Live writes the transcript of typed speech at most this long after the speech
   const MIC_SETTLE_MS = 200;           // the page ignores the microphone level this long after the microphone opens
   const ICE_WAIT_MS = 2000;            // longest wait for the browser to collect network addresses
   const CLOSE_WAIT_MS = 3000;          // longest wait for session.closed after the page sends session.close
@@ -349,7 +350,18 @@
     socket.addEventListener("message", (event) => {
       let message;
       try { message = JSON.parse(event.data); } catch { return; }
-      if (message && message.type === "turn.delay") ui.showDelay(message);
+      if (!message) return;
+      if (message.type === "turn.delay") ui.showDelay(message);
+      if (message.type === "caller.speech" && call) {
+        const thisCall = call;
+        // Each message waits for the message before, so the speech keeps the order of the messages.
+        thisCall.typedQueue = thisCall.typedQueue.then(() => playTypedSpeech(thisCall, message.wav)).catch((error) => {
+          if (call === thisCall) ui.setStatus(`The page could not play the typed message (${error.name}).`, "error");
+        });
+      }
+      if (message.type === "caller.speech_failed") {
+        ui.setStatus("The server could not make speech from your message. The server window shows the reason.", "error");
+      }
     });
     return socket;
   }
@@ -362,7 +374,8 @@
         updateTypedBox();
         break;
       case "session.input_transcript.delta":
-        ui.addTranscript("caller", event.delta);
+        // The transcript already has the exact typed text. The panel "What the receptionist hears" shows what GPT-Live heard.
+        if (!call || clockMs() > call.typedUntil) ui.addTranscript("caller", event.delta);
         ui.addHeard(event.delta, event.start_ms, event.end_ms);
         break;
       case "session.output_transcript.delta":
@@ -408,14 +421,39 @@
     thisCall.microphone = null;
   }
 
-  // Returns an audio track that contains only silence.
-  function makeSilentTrack(audioContext) {
+  // Returns the output for the typed mode. The audio track of the output is silent until the page plays speech into the output.
+  function makeTypedOutput(audioContext) {
     const silence = audioContext.createConstantSource();
     silence.offset.value = 0;
     const output = audioContext.createMediaStreamDestination();
     silence.connect(output);
     silence.start();
-    return output.stream.getAudioTracks()[0];
+    return output;
+  }
+
+  // Plays the speech of one typed message into the call, after the speech that already plays. The microphone analyser also gets
+  // the speech, so the speech detector, the mute of a reply and the delays work in the same way as for the microphone.
+  async function playTypedSpeech(thisCall, wav) {
+    const bytes = Uint8Array.from(atob(wav), (character) => character.charCodeAt(0));
+    const audio = await thisCall.audioContext.decodeAudioData(bytes.buffer);
+    if (call !== thisCall || mode !== "type") return;
+    const source = thisCall.audioContext.createBufferSource();
+    source.buffer = audio;
+    source.connect(thisCall.typedOutput);
+    source.connect(thisCall.micAnalyser);
+    const now = thisCall.audioContext.currentTime;
+    const startAt = Math.max(now, thisCall.typedEndsAt);
+    thisCall.typedEndsAt = startAt + audio.duration;
+    thisCall.typedUntil = clockMs() + (thisCall.typedEndsAt - now) * 1000 + HEARD_TAIL_MS;
+    thisCall.typedSources.add(source);
+    source.addEventListener("ended", () => thisCall.typedSources.delete(source));
+    source.start(startAt);
+  }
+
+  function stopTypedSpeech(thisCall) {
+    thisCall.typedSources.forEach((source) => { source.stop(); source.disconnect(); });
+    thisCall.typedSources.clear();
+    thisCall.typedEndsAt = 0;
   }
 
   // The page accepts typed text when the session has started and the server can get the text.
@@ -464,7 +502,7 @@
     thisCall.caller = makeSpeechDetector("caller", CALLER_END_HOLD_MS);
     setMode("type");
     if (thisCall.started) ui.setStatus("The microphone is off. Type a message and press Enter.", "ok");
-    await thisCall.sender.replaceTrack(thisCall.silentTrack);
+    await thisCall.sender.replaceTrack(thisCall.typedOutput.stream.getAudioTracks()[0]);
   }
 
   async function turnMicrophoneOn(thisCall) {
@@ -479,36 +517,26 @@
       microphone.getTracks().forEach((track) => track.stop());
       return;
     }
+    if (thisCall.caller.speaking) sendToServer({ type: "audio.speech", source: "caller", edge: "end", time_ms: clockMs() });
+    stopTypedSpeech(thisCall);
     listenToMicrophone(thisCall, microphone);
     setMode("speak");
     if (thisCall.started) ui.setStatus("The microphone is on. Speak normally.", "ok");
     await thisCall.sender.replaceTrack(microphone.getAudioTracks()[0]);
   }
 
-  // Sends the typed message. The speech start and the speech end make the server treat the message as one turn of
-  // caller speech: the server stops a reply that is playing and measures the reply delay.
+  // Sends the typed message. The server answers with the speech of the message.
   function sendTypedText(event) {
     event.preventDefault();
     const text = elements.typedText.value.trim();
     if (!text || !canType()) return;
-    const now = clockMs();
-    if (call.receptionist.speaking) {
-      call.interrupted = true;
-      // GPT-Live can go from the old reply into the answer without a pause. The page then detects no end of the old
-      // reply, so the mute has a time limit. In the calls of 14 and 15 December 2026, a reply stopped at most 2.5 seconds
-      // after an interruption.
-      call.muteUntil = now + TYPED_MUTE_MAX_MS;
-      updateMute(now);
-    }
-    sendToServer({ type: "audio.speech", source: "caller", edge: "start", time_ms: now });
-    sendToServer({ type: "caller.text", time_ms: now, text });
-    sendToServer({ type: "audio.speech", source: "caller", edge: "end", time_ms: now });
+    sendToServer({ type: "caller.text", time_ms: clockMs(), text });
     ui.addTranscript("caller", text, true);
     elements.typedText.value = "";
   }
 
-  function updateMute(now) {
-    if (call.interrupted && (!call.receptionist.speaking || now >= call.muteUntil)) call.interrupted = false;
+  function updateMute() {
+    if (call.interrupted && !call.receptionist.speaking) call.interrupted = false;
     if (elements.replyAudio.muted !== call.interrupted) {
       elements.replyAudio.muted = call.interrupted;
       ui.setMuted(call.interrupted);
@@ -519,7 +547,8 @@
   function sample() {
     if (!call) return;
     const now = clockMs();
-    const micReady = call.microphone !== null && now >= call.micReadyAt;
+    // In the typed mode, the analyser gets the speech of the typed messages.
+    const micReady = call.microphone === null || now >= call.micReadyAt;
     const micLevel = micReady ? readLevel(call.micAnalyser, call.micBuffer) : 0;
     const replyLevel = call.replyAnalyser ? readLevel(call.replyAnalyser, call.replyBuffer) : 0;
 
@@ -535,9 +564,8 @@
     // GPT-Live may keep speaking briefly after an interruption, and no API command stops the speech.
     if (callerEdge && callerEdge.edge === "start" && call.receptionist.speaking) {
       call.interrupted = true;
-      call.muteUntil = Infinity;
     }
-    updateMute(now);
+    updateMute();
 
     call.micDisplay = call.caller.displayLevel(micLevel);
     call.replyDisplay = call.receptionist.displayLevel(replyLevel);
@@ -592,7 +620,11 @@
       microphone: null,
       micSource: null,
       micReadyAt: 0,
-      silentTrack: makeSilentTrack(audioContext),
+      typedOutput: makeTypedOutput(audioContext),
+      typedSources: new Set(),
+      typedQueue: Promise.resolve(),
+      typedEndsAt: 0,       // the time of the audio clock at which the typed speech ends, in seconds
+      typedUntil: 0,        // until this time, a caller transcript event is about typed speech
       sender: null,
       audioContext,
       micAnalyser,
@@ -605,7 +637,6 @@
       caller: makeSpeechDetector("caller", CALLER_END_HOLD_MS),
       receptionist: makeSpeechDetector("receptionist", REPLY_END_HOLD_MS),
       interrupted: false,
-      muteUntil: Infinity,
       started: false,
       lastLevelSent: 0,
       micDisplay: 0,
@@ -636,7 +667,7 @@
           finishCall("The audio connection to OpenAI failed. Press Start call to try again.", "error");
         }
       });
-      const track = microphone ? microphone.getAudioTracks()[0] : thisCall.silentTrack;
+      const track = (microphone || thisCall.typedOutput.stream).getAudioTracks()[0];
       thisCall.sender = peer.addTrack(track, new MediaStream([track]));
       elements.mode.disabled = false;
 

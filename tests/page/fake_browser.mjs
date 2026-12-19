@@ -66,7 +66,7 @@ export function openPage() {
   const elements = new Map();
   for (const [, id] of readFileSync(INDEX_FILE, "utf8").matchAll(/\bid="([^"]+)"/g)) elements.set(id, new Element(id));
   const page = {
-    elements: Object.fromEntries(elements), now: 1000, micLevel: 0, replyLevel: 0, microphones: [], microphoneError: null,
+    elements: Object.fromEntries(elements), now: 1000, micLevel: 0, replyLevel: 0, typedLevel: 0.3, speeches: [], microphones: [], microphoneError: null,
     // A test sets microphoneGate to a promise to keep the permission question of the browser open.
     microphoneGate: null, peers: [], sockets: [], samplers: new Set(),
   };
@@ -80,9 +80,24 @@ export function openPage() {
       return analyser;
     }
     createMediaStreamSource(stream) {
-      return { connect: (node) => { node.role = stream.tracks[0].name === "reply" ? "replyLevel" : "micLevel"; }, disconnect() {} };
+      let analyser;
+      return {
+        connect: (node) => { analyser = node; node.role = stream.tracks[0].name === "reply" ? "replyLevel" : "micLevel"; },
+        disconnect: () => { analyser.role = null; },
+      };
     }
     createMediaStreamDestination() { return { stream: new Stream([new Track("silence")]) }; }
+    get currentTime() { return page.now / 1000; }
+    async decodeAudioData(buffer) { return { duration: buffer.byteLength }; }
+    // The speech of a typed message. page.typedLevel is the level of the speech.
+    createBufferSource() {
+      const source = new Emitter();
+      const ended = () => { source.nodes.forEach((node) => { if (node.role === "typedLevel") node.role = null; }); source.emit("ended"); };
+      return Object.assign(source, {
+        nodes: [], connect: (node) => source.nodes.push(node), disconnect() {}, stop: ended,
+        start: (at) => { page.speeches.push({ at, duration: source.buffer.duration, ended }); source.nodes.forEach((node) => { if ("role" in node) node.role = "typedLevel"; }); },
+      });
+    }
     createConstantSource() { return { offset: { value: 1 }, connect() {}, start() {} }; }
   }
 
@@ -128,7 +143,7 @@ export function openPage() {
       page.microphones.push(stream);
       return stream;
     } } },
-    MediaStream: Stream,
+    MediaStream: Stream, atob, Uint8Array,
     fetch: async () => ({ ok: true, status: 201, json: async () => ({ session_id: "live_test", sdp: "answer" }) }),
     setInterval: (handler) => { page.samplers.add(handler); return handler; },
     clearInterval: (handler) => page.samplers.delete(handler),
@@ -154,6 +169,11 @@ export function openPage() {
       page.socket.emit("open");
       page.event({ type: "session.started" });
       page.pass(400);
+    },
+    // The server sends the speech of a typed message. In the fake browser, one byte is one second of speech.
+    async speech(seconds) {
+      page.socket.emit("message", { data: JSON.stringify({ type: "caller.speech", wav: btoa("x".repeat(seconds)) }) });
+      await settle();
     },
     // Enter in a text box of a form makes the browser send the "submit" event of the form.
     typeAndPressEnter(text) {

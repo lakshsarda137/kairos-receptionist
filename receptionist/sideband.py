@@ -14,6 +14,7 @@ from types import ModuleType
 from typing import Any
 
 from receptionist.events import call_listeners, event_to_dict
+from receptionist.typed_text import is_heard_typed_speech
 
 log = logging.getLogger(__name__)
 
@@ -95,6 +96,8 @@ async def run_sideband(client: Any, call: Call) -> None:
             call.sideband_ready.set()
             async for raw_event in connection:
                 event = event_to_dict(raw_event)
+                if is_heard_typed_speech(call, event):
+                    continue
                 await call_listeners(call.listeners, "on_session_event", call, event)
                 if event.get("type") == "session.closed":
                     log.info("Call %s: session.closed, reason %s", call.session_id, event.get("reason"))

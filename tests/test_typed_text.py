@@ -6,6 +6,7 @@ test can send a request to OpenAI.
 """
 
 import asyncio
+import base64
 import importlib
 import json
 import socket
@@ -47,6 +48,12 @@ def block_network(monkeypatch):
 
     monkeypatch.setattr(socket.socket, "connect", guarded_connect)
     monkeypatch.setattr(socket, "getaddrinfo", guarded_getaddrinfo)
+
+
+@pytest.fixture(autouse=True)
+def fake_speech(monkeypatch):
+    """Replace Piper, so no test needs a voice file. Each speech lasts 1 second."""
+    monkeypatch.setattr(typed_text.speech, "make_speech", lambda text, language: (f"speech of: {text}".encode(), 1.0))
 
 
 # ---------------------------------------------------------------- fakes
@@ -152,9 +159,13 @@ def speech(source, edge, time_ms=T0):
 
 
 async def type_as_the_page(page, text, time_ms=T0):
-    """Send the three messages that the page sends for one typed message."""
-    for message in (speech("caller", "start", time_ms), typed_message(text, time_ms), speech("caller", "end", time_ms)):
-        await page.send_str(json.dumps(message))
+    await page.send_str(json.dumps(typed_message(text, time_ms)))
+
+
+async def page_gets_the_speech(running_call):
+    message = await running_call.page.receive_json(timeout=2)
+    assert message["type"] == "caller.speech"
+    return message
 
 
 def receptionist_says(text):
@@ -182,42 +193,21 @@ def test_a_typed_message_without_usable_text_is_refused(text):
 # ---------------------------------------------------------------- GPT-Live
 
 
-async def test_gpt_live_gets_the_typed_text_and_the_request_to_reply_aloud(running_call):
+async def test_the_page_gets_the_speech_and_gpt_live_gets_no_message_about_typed_text(running_call):
     await type_as_the_page(running_call.page, "What are your hours?")
-    await wait_for(lambda: running_call.connection.typed())
-    (sent,) = running_call.connection.typed()
-    assert sent["kind"] == "thinking"
-    assert sent["delegation_id"] is None
-    assert sent["event_id"] == "typed_1"
-    assert '"What are your hours?"' in sent["content"]
-    assert sent["content"].endswith("Reply aloud now.")
+    message = await page_gets_the_speech(running_call)
+    assert base64.b64decode(message["wav"]) == b"speech of: What are your hours?"
+    assert running_call.connection.typed() == []
 
 
-async def test_a_quotation_mark_in_the_text_does_not_end_the_quoted_text(running_call):
-    await type_as_the_page(running_call.page, 'my name is "Al" Muñoz')
-    await wait_for(lambda: running_call.connection.typed())
-    assert r'"my name is \"Al\" Muñoz"' in running_call.connection.typed()[0]["content"]
-
-
-async def test_each_typed_message_has_its_own_event_id(running_call):
-    await type_as_the_page(running_call.page, "Hello")
-    await type_as_the_page(running_call.page, "I need a cleaning")
-    await wait_for(lambda: len(running_call.connection.typed()) == 2)
-    assert [item["event_id"] for item in running_call.connection.typed()] == ["typed_1", "typed_2"]
-
-
-async def test_typed_text_over_a_reply_sends_the_stop_instruction_first(running_call):
-    """The interruption listener reacts to a typed message in the same way as to speech."""
-    await running_call.page.send_str(json.dumps(speech("receptionist", "start")))
-    await type_as_the_page(running_call.page, "Wait, Thursday instead")
-    await wait_for(lambda: running_call.connection.typed())
-    assert [item["event_id"] for item in running_call.connection.sent] == ["interruption_1", "typed_1"]
-
-
-async def test_typed_text_during_silence_sends_no_stop_instruction(running_call):
-    await type_as_the_page(running_call.page, "Hello")
-    await wait_for(lambda: running_call.connection.typed())
-    assert [item["kind"] for item in running_call.connection.sent] == ["thinking"]
+async def test_the_transcript_has_the_typed_text_and_not_the_text_that_gpt_live_heard(running_call):
+    await type_as_the_page(running_call.page, "Maria Gonzalez")
+    await page_gets_the_speech(running_call)
+    await running_call.connection.queue.put(
+        {"type": "session.input_transcript.delta", "delta": " Maria Gonzales", "start_ms": 100, "end_ms": 200}
+    )
+    await wait_for(lambda: any(record["record"] == "typed_speech_heard" for record in log_records(running_call.call)))
+    assert [entry["text"] for entry in transcript.read_transcript(running_call.call)] == ["Maria Gonzalez"]
 
 
 # ---------------------------------------------------------------- caller speech everywhere
@@ -227,22 +217,9 @@ async def test_the_backend_gets_typed_text_as_caller_speech(running_call):
     await running_call.connection.queue.put(receptionist_says("Hello. How can I help?"))
     await wait_for(lambda: transcript.read_transcript(running_call.call))
     await type_as_the_page(running_call.page, "I need a cleaning")
-    await wait_for(lambda: running_call.connection.typed())
+    await page_gets_the_speech(running_call)
     conversation = delegation.build_conversation(transcript.read_transcript(running_call.call))
     assert [(message.role, message.text) for message in conversation] == [("user", "I need a cleaning")]
-
-
-async def test_the_transcript_has_the_text_before_gpt_live_gets_the_text(running_call, monkeypatch):
-    """GPT-Live can send a delegation right after the text. The backend then needs the text in the transcript."""
-    seen = []
-
-    async def append(*, content, delegation_id, event_id=None):
-        seen.append([entry["text"] for entry in transcript.read_transcript(running_call.call)])
-
-    monkeypatch.setattr(running_call.connection.session.thinking, "append", append)
-    await type_as_the_page(running_call.page, "Is Tuesday free?")
-    await wait_for(lambda: seen)
-    assert seen == [["Is Tuesday free?"]]
 
 
 async def test_typed_text_after_spoken_text_keeps_a_space_between_the_words(running_call):
@@ -251,7 +228,7 @@ async def test_typed_text_after_spoken_text_keeps_a_space_between_the_words(runn
     )
     await wait_for(lambda: transcript.read_transcript(running_call.call))
     await type_as_the_page(running_call.page, "a cleaning")
-    await wait_for(lambda: running_call.connection.typed())
+    await page_gets_the_speech(running_call)
     assert [entry["text"] for entry in transcript.read_transcript(running_call.call)] == ["I need a cleaning"]
 
 
@@ -260,29 +237,28 @@ async def test_a_typed_reply_goes_through_the_yes_check(running_call, reply, act
     """A typed "yes" after the reading of the details lets the booking run. A typed question does not."""
     call, writes, details = running_call.call, PendingWrites(), {"slot_id": "s1"}
     await type_as_the_page(running_call.page, "Tuesday at nine")
-    await wait_for(lambda: len(running_call.connection.typed()) == 1)
+    await page_gets_the_speech(running_call)
     stored = writes.check("book_appointment", details, "item_1", transcript.read_transcript(call))
     writes.question_sent(stored.write, transcript.read_transcript(call))
     await running_call.connection.queue.put(receptionist_says("Tuesday at nine. Shall I book it?"))
     await wait_for(lambda: len(transcript.read_transcript(call)) == 2)
     assert writes.check("book_appointment", details, "item_2", transcript.read_transcript(call)).action == WAIT
     await type_as_the_page(running_call.page, reply)
-    await wait_for(lambda: len(running_call.connection.typed()) == 2)
+    await page_gets_the_speech(running_call)
     assert writes.check("book_appointment", details, "item_3", transcript.read_transcript(call)).action == action
 
 
 async def test_the_call_log_has_the_typed_text_as_a_caller_transcript_event(running_call):
     """The replay reads the same record type for spoken text and for typed text."""
-    await type_as_the_page(running_call.page, "Hello there", time_ms=running_call.call.created_at_ms + 4200)
-    await wait_for(lambda: running_call.connection.typed())
+    await type_as_the_page(running_call.page, "Hello there")
+    await page_gets_the_speech(running_call)
     saved = [
         record["event"] for record in log_records(running_call.call)
         if record["record"] == "session_event" and record["event"]["type"] == "session.input_transcript.delta"
     ]
-    assert saved == [{
-        "type": "session.input_transcript.delta", "event_id": "typed_1", "delta": " Hello there",
-        "start_ms": 4200, "end_ms": 4200, "typed": True,
-    }]
+    [event] = saved
+    assert (event["event_id"], event["delta"], event["typed"]) == ("typed_1", " Hello there", True)
+    assert event["end_ms"] - event["start_ms"] == 1000
     measurements = [record["measurement"]["type"] for record in log_records(running_call.call) if record["record"] == "audio_measurement"]
     assert "caller.text" not in measurements
 
@@ -290,19 +266,15 @@ async def test_the_call_log_has_the_typed_text_as_a_caller_transcript_event(runn
 # ---------------------------------------------------------------- errors
 
 
-async def test_a_failed_send_writes_an_error_without_the_text_and_keeps_the_call(running_call, caplog):
-    running_call.connection.fail = True
-    await type_as_the_page(running_call.page, "my secret")
-    await wait_for(lambda: "ConnectionError" in caplog.text)
-    assert "my secret" not in caplog.text
-    running_call.connection.fail = False
+async def test_failed_speech_writes_an_error_without_the_text_and_keeps_the_call(running_call, caplog, monkeypatch):
+    def fail(text, language):
+        raise OSError("no voice file")
+
+    with monkeypatch.context() as changes:
+        changes.setattr(typed_text.speech, "make_speech", fail)
+        await type_as_the_page(running_call.page, "my secret")
+        assert (await running_call.page.receive_json(timeout=2))["type"] == "caller.speech_failed"
+    assert "OSError" in caplog.text and "my secret" not in caplog.text
+    assert transcript.read_transcript(running_call.call) == []
     await type_as_the_page(running_call.page, "Hello")
-    await wait_for(lambda: running_call.connection.typed())
-
-
-async def test_no_open_sideband_writes_a_warning(caplog, monkeypatch):
-    from receptionist.sideband import Call
-
-    monkeypatch.setattr(typed_text, "SIDEBAND_WAIT_SECONDS", 0.01)
-    await typed_text.receive(Call("live_test", []), typed_message("Hello"))
-    assert "the sideband is not open" in caplog.text
+    await page_gets_the_speech(running_call)

@@ -12,7 +12,7 @@ uv run python -m receptionist.server
 
 `LIVE_VOICE` in `.env` sets the voice of the receptionist. The value in `.env.example` is `luciernaga`, a Spanish voice with a Mexican accent. Without a value, OpenAI uses the default voice `marin`.
 
-Open http://127.0.0.1:8000 in a browser and press "Start call". The button "I speak / I type" switches between speech and typed messages, also during a call. In the typed mode the microphone is off, and the receptionist still answers with voice. Run the tests with `uv run pytest`. The tests need the `.env` file and no API key. The tests of the page need Node.
+Open http://127.0.0.1:8000 in a browser and press "Start call". The button "I speak / I type" switches between speech and typed messages, also during a call. In the typed mode the microphone is off. The server makes speech from each typed message on your computer, and GPT-Live hears the speech. No loudspeaker plays the speech. The typed mode works on macOS, Windows and Linux. The first start of the server downloads two voices, about 140 MB, into the folder `voices/`. Run the tests with `uv run pytest`. The tests need the `.env` file and no API key. The tests of the page need Node.
 
 ## Approach
 
