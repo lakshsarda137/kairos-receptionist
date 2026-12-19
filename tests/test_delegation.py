@@ -177,8 +177,8 @@ class FakeBackend:
     def add(self, *steps):
         self.steps.extend(steps)
 
-    async def respond(self, prompt, conversation, tools):
-        self.requests.append({"kind": "respond", "prompt": prompt, "conversation": list(conversation), "tools": tools.names()})
+    async def respond(self, prompt, conversation, tools, last_instruction=""):
+        self.requests.append({"kind": "respond", "last_instruction": last_instruction, "prompt": prompt, "conversation": list(conversation), "tools": tools.names()})
         return await self._next(prompt, tools)
 
     async def send_tool_results(self, previous, results):
@@ -506,6 +506,24 @@ def test_each_tool_of_the_first_request_has_the_names_of_its_tasks():
         assert task == [selected.name for selected in delegation.workflow_set if tool.name in selected.tools]
         assert tool.parameters["required"][0] == "task"
     assert all("task" not in tool.parameters["properties"] for tool in delegation._all_tools())
+
+
+def test_the_patient_id_is_optional_only_in_the_first_request():
+    """In the first request, the backend model calls find_patient and the tools for the patient in one response."""
+    assert "patient_id" not in delegation._first_tools().get("book_appointment").parameters["required"]
+    assert "Leave out" in delegation._first_tools().get("book_appointment").parameters["properties"]["patient_id"]["description"]
+    assert "patient_id" in delegation._all_tools().get("book_appointment").parameters["required"]
+
+
+async def test_only_the_first_request_has_the_last_instruction(backend):
+    call = make_call()
+    await start(call)
+    await first_booking_request(call, backend)
+    backend.add(say("Anything else?"))
+    await feed(call, receptionist(READING), caller("Hmm."), delegation_created("item_2"))
+    await settle(call)
+    instructions = [request["last_instruction"] for request in backend.requests if request["kind"] == "respond"]
+    assert instructions == [delegation.FIRST_INSTRUCTION, ""]
 
 
 async def test_a_later_delegation_skips_the_selection_step(backend):

@@ -194,7 +194,7 @@ class ReplayBackendClient:
             raise RuntimeError("ReplayBackendClient exists only during a replay. No replay is running.")
         self.script = active_script
 
-    async def respond(self, prompt: str, conversation: Sequence[Any], tools: Any) -> BackendResult:
+    async def respond(self, prompt: str, conversation: Sequence[Any], tools: Any, last_instruction: str = "") -> BackendResult:
         return await self.script.next_response(prompt, tools)
 
     async def send_tool_results(self, previous: BackendResult, results: Sequence[Any]) -> BackendResult:

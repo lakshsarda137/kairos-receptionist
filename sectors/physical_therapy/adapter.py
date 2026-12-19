@@ -40,7 +40,7 @@ def get_tools() -> list[Tool]:
             name="check_referral",
             description=(
                 "Return the doctor's referral of a patient: the referring doctor, the reason, the expiry date "
-                "and the visits left. Call the tool after find_patient and before any booking. "
+                "and the visits left. Call the tool together with find_patient, before any booking. "
                 "When the result has a note, follow the note. " + ERROR_NOTE
             ),
             parameters=schema(

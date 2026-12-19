@@ -119,9 +119,9 @@ class BedrockBackendClient:
         # The client must have a method converse(), as the boto3 bedrock-runtime client has.
         self.client = client if client is not None else create_bedrock_runtime_client(settings)
 
-    async def respond(self, prompt: str, conversation: Sequence[Message], tools: ToolSet) -> BackendResult:
+    async def respond(self, prompt: str, conversation: Sequence[Message], tools: ToolSet, last_instruction: str = "") -> BackendResult:
         """Send the prompt, the conversation and the tool descriptions. Return the response of the backend model."""
-        return await self._send(prompt, tools, message_list(conversation))
+        return await self._send(prompt, tools, message_list(conversation), last_instruction)
 
     async def send_tool_results(self, previous: BackendResult, results: Sequence[ToolResult]) -> BackendResult:
         """Send the earlier messages, the assistant message of the previous response and one user message with every tool result."""
@@ -131,8 +131,9 @@ class BedrockBackendClient:
         # The follow-up request sends toolConfig again, because the messages hold toolUse and toolResult blocks.
         return await self._send(previous.prompt, previous.tools or ToolSet([]), messages)
 
-    async def _send(self, prompt: str, tools: ToolSet, messages: list[dict[str, Any]]) -> BackendResult:
-        request: dict[str, Any] = {"modelId": self.model, "messages": messages, "system": [{"text": dated_prompt(prompt)}]}
+    async def _send(self, prompt: str, tools: ToolSet, messages: list[dict[str, Any]], last_instruction: str = "") -> BackendResult:
+        system = dated_prompt(f"{prompt}\n\n{last_instruction}" if last_instruction else prompt)
+        request: dict[str, Any] = {"modelId": self.model, "messages": messages, "system": [{"text": system}]}
         if len(tools):
             request["toolConfig"] = {"tools": [tool_description(tool) for tool in tools]}
 

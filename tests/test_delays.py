@@ -515,7 +515,7 @@ class NeverAnsweringBackend:
     The delegation of the server test waits until the call ends. The end of the call cancels the delegation.
     """
 
-    async def respond(self, prompt, conversation, tools):
+    async def respond(self, prompt, conversation, tools, last_instruction=""):
         await asyncio.Event().wait()
 
     async def send_tool_results(self, previous, results):

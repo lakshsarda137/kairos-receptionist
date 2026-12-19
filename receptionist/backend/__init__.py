@@ -15,6 +15,8 @@ Use of a backend client
 -----------------------
 1. create_backend_client() returns the client for the provider in BACKEND_PROVIDER.
 2. client.respond(prompt, conversation, tools) sends the first request and returns a BackendResult record.
+   The optional argument last_instruction is an instruction after the conversation. The OpenAI client sends a
+   developer message. The Converse API has no such role, so the Bedrock client puts the instruction at the end of the system prompt.
 3. When result.tool_calls is not empty, the delegation runner runs every tool call.
    The delegation runner then calls client.send_tool_results(result, tool_results).
    send_tool_results() sends the follow-up request and returns a new BackendResult record.
@@ -160,8 +162,11 @@ class BackendClient(Protocol):
 
     provider: str
 
-    async def respond(self, prompt: str, conversation: Sequence[Message], tools: ToolSet) -> BackendResult:
-        """Send the prompt, the conversation and the tool descriptions. Return the response of the backend model."""
+    async def respond(self, prompt: str, conversation: Sequence[Message], tools: ToolSet, last_instruction: str = "") -> BackendResult:
+        """Send the prompt, the conversation and the tool descriptions. Return the response of the backend model.
+
+        last_instruction is one more instruction for this request only. A follow-up request does not repeat the instruction.
+        """
         ...
 
     async def send_tool_results(self, previous: BackendResult, results: Sequence[ToolResult]) -> BackendResult:

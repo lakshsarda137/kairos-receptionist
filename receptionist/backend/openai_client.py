@@ -89,10 +89,10 @@ class OpenAIBackendClient:
         # The client must have an async method responses.create(), as AsyncOpenAI has.
         self.client = client
 
-    async def respond(self, prompt: str, conversation: Sequence[Message], tools: ToolSet) -> BackendResult:
+    async def respond(self, prompt: str, conversation: Sequence[Message], tools: ToolSet, last_instruction: str = "") -> BackendResult:
         """Send the prompt, the conversation and the tool descriptions. Return the response of the backend model."""
         items = [message_item(message) for message in conversation]
-        return await self._send(prompt, tools, items)
+        return await self._send(prompt, tools, items, last_instruction)
 
     async def send_tool_results(self, previous: BackendResult, results: Sequence[ToolResult]) -> BackendResult:
         """Send the earlier input items, the output items of the previous response and one output item per tool call."""
@@ -100,11 +100,11 @@ class OpenAIBackendClient:
         items = [*previous.exchange, *(result_item(result) for result in results)]
         return await self._send(previous.prompt, previous.tools or ToolSet([]), items)
 
-    async def _send(self, prompt: str, tools: ToolSet, items: list[Any]) -> BackendResult:
+    async def _send(self, prompt: str, tools: ToolSet, items: list[Any], last_instruction: str = "") -> BackendResult:
         request: dict[str, Any] = {
             "model": self.model,
             "instructions": dated_prompt(prompt),
-            "input": items,
+            "input": [*items, {"role": "developer", "content": last_instruction}] if last_instruction else items,
             # OPENAI_REASONING_EFFORT in .env. Every request of a delegation, the follow-up requests too, sends the same value.
             "reasoning": {"effort": self.reasoning_effort},
             # The default value of store is true: OpenAI saves the response before OpenAI answers. On 19 December 2026,

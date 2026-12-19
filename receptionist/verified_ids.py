@@ -11,12 +11,16 @@ An ID is verified in two cases:
 2. The ID is an appointment ID, and the same record of a successful result names a verified patient ID.
    For example, book_appointment returns the ID of a new appointment of the verified patient.
 
+In the first request of a call, the backend model calls find_patient and the tools for the patient in one response.
+The backend model cannot know the patient ID then, so the backend model leaves out the ID. The runner runs find_patient first and
+fills in the ID when the lookup found exactly one patient. The check still applies to the ID.
+
 The check reads the argument names in ID_FIELDS, at any depth of the arguments.
 """
 
 from __future__ import annotations
 
-from typing import Any, Iterator, Mapping
+from typing import Any, Iterable, Iterator, Mapping
 
 from receptionist.tools import Tool
 
@@ -37,6 +41,21 @@ def _records(value: Any) -> Iterator[Mapping[str, Any]]:
     elif isinstance(value, (list, tuple)):
         for item in value:
             yield from _records(item)
+
+
+def needs_patient_id(tool: Tool, arguments: Mapping[str, Any]) -> bool:
+    """Return True when the tool requires a patient ID and the arguments have no patient ID."""
+    return PATIENT_ID in tool.parameters.get("required", []) and arguments.get(PATIENT_ID) in (None, "")
+
+
+def only_patient_id(outputs: Iterable[Any]) -> str | None:
+    """Return the patient ID when the successful results name exactly one patient. Otherwise return None."""
+    found = {
+        record[PATIENT_ID]
+        for output in outputs if isinstance(output, Mapping) and output.get("ok") is True
+        for record in _records(output) if isinstance(record.get(PATIENT_ID), str)
+    }
+    return found.pop() if len(found) == 1 else None
 
 
 class VerifiedIds:

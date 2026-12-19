@@ -100,7 +100,7 @@ from receptionist.pending_writes import (
     waiting_result,
 )
 from receptionist.tools import READ, Tool, ToolSet
-from receptionist.verified_ids import VerifiedIds, not_verified_result
+from receptionist.verified_ids import PATIENT_ID, VerifiedIds, needs_patient_id, not_verified_result, only_patient_id
 from receptionist.workflows import SelectedWorkflow, WorkflowSet
 
 log = logging.getLogger(__name__)
@@ -134,6 +134,15 @@ Call the patient lookup together with each other tool that the request needs, su
 When a required argument is missing, ask the caller for the detail in one short sentence.
 When no task fits the request, call no tool. Say in one short sentence that you cannot do the request, and offer to give the staff a message.
 Never state an office hour, a price or an open appointment time."""
+
+# The instruction after the conversation of the first request. With the same sentences only in the prompt, the backend
+# model called one tool in about 3 of 10 first responses, and each missing tool needed one more request.
+FIRST_INSTRUCTION = """Answer with every tool call that the request needs now, all in one response:
+- the patient lookup, when the caller has given the name and the date of birth,
+- the lookup of the open times, when the caller wants a new time,
+- each other tool of the task whose details the caller has given. Leave out the patient ID. The server fills in the ID from the patient lookup.
+When no task fits the request, call no tool. Offer a message for the staff, and save the message only after the caller agrees."""
+FILLED_IN_ID = "Leave out the ID. The server fills in the ID from the result of find_patient in the same response."
 
 # The last instruction of each later request. The sentences about the results are only in a prompt with earlier results.
 STEP_NOTE = """How to answer the caller's latest words:
@@ -309,16 +318,19 @@ def _all_tools() -> ToolSet:
 
 
 def _first_tools() -> ToolSet:
-    """Return the tools of every workflow, each with the required argument "task": the names of the workflows that have the tool."""
+    """Return the tools of every workflow, each with the required argument "task": the names of the workflows that have the tool.
+
+    The patient ID is optional, because the server fills in the ID (receptionist/verified_ids.py).
+    """
     tools = []
     for tool in _all_tools():
         names = [selected.name for selected in workflow_set if tool.name in selected.tools]
         task = {"type": "string", "enum": names, "description": "The name of the task."}
-        parameters = {
-            **tool.parameters,
-            "properties": {TASK_ARGUMENT: task, **tool.parameters.get("properties", {})},
-            "required": [TASK_ARGUMENT, *tool.parameters.get("required", [])],
-        }
+        properties = {TASK_ARGUMENT: task, **tool.parameters.get("properties", {})}
+        if PATIENT_ID in properties:
+            properties[PATIENT_ID] = {**properties[PATIENT_ID], "description": FILLED_IN_ID}
+        required = [TASK_ARGUMENT, *(name for name in tool.parameters.get("required", []) if name != PATIENT_ID)]
+        parameters = {**tool.parameters, "properties": properties, "required": required}
         tools.append(dataclasses.replace(tool, parameters=parameters))
     return ToolSet(tools)
 
@@ -485,7 +497,7 @@ async def _run_tool_call(
 
     tool = tools.get(name)
     arguments = tool_call.arguments
-    unverified = state.verified.unverified(arguments)
+    unverified = [PATIENT_ID] if needs_patient_id(tool, arguments) else state.verified.unverified(arguments)
     if unverified:
         write_record(call, "delegation_unverified_id", delegation_id=delegation_id, tool=name, fields=unverified)
         return ToolResult(call_id=tool_call.call_id, output=not_verified_result(name, unverified))
@@ -534,19 +546,37 @@ async def _run_tool_call(
 
 async def run_tool_calls(
     call, state: _CallState, delegation_id: str, number: int, tool_calls: Sequence[ToolCall], tools: ToolSet
-) -> list[ToolResult]:
-    """Run every tool call of one backend response at the same time. Return the results in the order of the calls.
+) -> tuple[list[ToolCall], list[ToolResult]]:
+    """Run every tool call of one backend response at the same time. Return the tool calls and the results in the order of the calls.
 
+    When a tool call needs a patient ID and has no patient ID, the patient lookups of the response run first.
+    The other tool calls then get the ID of the one patient that the lookups found.
     The runner checks the confirmation only for the first write call of one response.
     Each later write call of the same response gets an error result, so one stored write cannot replace another.
     """
-    jobs = []
-    write_seen = False
-    for tool_call in tool_calls:
-        is_write = tool_call.name in tools and tools.get(tool_call.name).is_write
-        jobs.append(_run_tool_call(call, state, delegation_id, number, tool_call, tools, write_allowed=not (is_write and write_seen)))
-        write_seen = write_seen or is_write
-    return list(await asyncio.gather(*jobs))
+    tool_calls = list(tool_calls)
+    records = [tools.get(tool_call.name) if tool_call.name in tools else None for tool_call in tool_calls]
+    writes = [index for index, tool in enumerate(records) if tool is not None and tool.is_write]
+    results: dict[int, ToolResult] = {}
+
+    async def run(indexes: Sequence[int]) -> None:
+        outputs = await asyncio.gather(*(
+            _run_tool_call(call, state, delegation_id, number, tool_calls[index], tools, write_allowed=index not in writes[1:])
+            for index in indexes
+        ))
+        results.update(zip(indexes, outputs))
+
+    without_id = [index for index, tool in enumerate(records) if tool is not None and needs_patient_id(tool, tool_calls[index].arguments)]
+    if without_id:
+        lookups = [index for index, tool in enumerate(records) if tool is not None and tool.verifies_identity and not tool.is_write]
+        await run(lookups)
+        patient_id = only_patient_id(results[index].output for index in lookups)
+        if patient_id is not None:
+            for index in without_id:
+                arguments = {**tool_calls[index].arguments, PATIENT_ID: patient_id}
+                tool_calls[index] = dataclasses.replace(tool_calls[index], arguments=arguments)
+    await run([index for index in range(len(tool_calls)) if index not in results])
+    return tool_calls, [results[index] for index in range(len(tool_calls))]
 
 
 # ---------------------------------------------------------------- one delegation
@@ -565,7 +595,7 @@ async def _answer(call, state: _CallState, delegation_id: str, number: int) -> s
         selected = workflow_set.select(state.workflow)
         result = await _request(call, delegation_id, selected.name, client.respond(_workflow_prompt(selected, state), conversation, all_tools))
     else:
-        result = await _request(call, delegation_id, "first", client.respond(_first_prompt(), conversation, _first_tools()))
+        result = await _request(call, delegation_id, "first", client.respond(_first_prompt(), conversation, _first_tools(), FIRST_INSTRUCTION))
     for _ in range(MAX_BACKEND_ROUNDS):
         name = _workflow_of(result.tool_calls, state.workflow) if result.tool_calls else None
         if name is None:
@@ -577,8 +607,9 @@ async def _answer(call, state: _CallState, delegation_id: str, number: int) -> s
             # A follow-up request of this response gets the prompt of the new workflow.
             result = dataclasses.replace(result, prompt=_workflow_prompt(workflow_set.select(name), state), tools=all_tools)
         selected = workflow_set.select(name)
-        tool_calls = _without_task(result.tool_calls)
-        tool_results = await run_tool_calls(call, state, delegation_id, number, tool_calls, all_tools)
+        tool_calls, tool_results = await run_tool_calls(
+            call, state, delegation_id, number, _without_task(result.tool_calls), all_tools
+        )
         earlier = list(state.tool_history)
         _remember_tool_results(state, tool_calls, tool_results)
         backend_results = _results_for_backend(selected, tool_results)

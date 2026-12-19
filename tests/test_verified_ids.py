@@ -4,11 +4,14 @@ The identity check refuses each patient ID and each appointment ID that was not 
 The tests use the fakes of tests/test_delegation.py. No test sends a request over the network.
 """
 
+from pathlib import Path
+
 import pytest
 
 from receptionist.pending_writes import CONFIRMATION_REQUIRED
-from receptionist.tools import READ, WRITE, Tool
+from receptionist.tools import READ, WRITE, Tool, ToolSet
 from receptionist.verified_ids import ID_NOT_VERIFIED, VerifiedIds
+from receptionist.workflows import Workflow, WorkflowSet
 from sectors.dental import tools as dental_tools
 from tests.test_delegation import (  # noqa: F401  (the fixtures run for each test of this file)
     BOOKING, FIRST_SLOT, IDENTITY, NEW_PATIENT, NEW_PATIENT_READING, PATIENT, READING, SECOND_SLOT,
@@ -182,3 +185,46 @@ async def test_a_new_patient_books_and_then_cancels_in_the_same_call(backend):
     await feed(call, receptionist("You're booked."))
     await delegate(call, backend, 5, "Cancel the visit.", task_calls("reschedule_or_cancel", cancel), say(READING))
     assert outputs_of(call, "cancel_appointment")[-1]["error_code"] == CONFIRMATION_REQUIRED
+
+
+# ---------------------------------------------------------------- the patient ID that the server fills in
+
+
+@pytest.fixture
+def patient_tool(monkeypatch):
+    """Add a lookup tool that needs only the patient ID to the booking workflow, as check_referral of physical therapy."""
+    seen = []
+
+    def check(patient_id):
+        seen.append(patient_id)
+        return {"ok": True, "valid": True}
+
+    check_tool = Tool("check_patient", "Check the patient.", {
+        "type": "object", "properties": {"patient_id": {"type": "string"}}, "required": ["patient_id"],
+    }, READ, check, needs_next_step=True)
+    tools = ToolSet([*delegation._all_tools(), check_tool])
+    workflow = Workflow("book_appointment", "Book.", tuple(tools.names()), Path("book.toml"))
+    monkeypatch.setattr(delegation, "workflow_set", WorkflowSet([workflow], tools))
+    return seen
+
+
+async def test_the_server_fills_in_the_patient_id_from_the_lookup_of_the_same_response(backend, patient_tool):
+    call = await new_call()
+    # check_patient comes first in the response. The server still runs find_patient first.
+    await delegate(call, backend, 1, "Book.", task_calls("book_appointment", ("check_patient", {}), ("find_patient", IDENTITY), ("list_open_slots", {})))
+    assert patient_tool == [PATIENT["patient_id"]]
+    assert len(backend.requests) == 1
+    assert [entry["tool"] for entry in delegation._state(call).tool_history] == ["check_patient", "find_patient", "list_open_slots"]
+    assert delegation._state(call).tool_history[0]["arguments"] == {"patient_id": PATIENT["patient_id"]}
+
+
+@pytest.mark.parametrize("pairs", [
+    (("check_patient", {}), ("find_patient", {**IDENTITY, "date_of_birth": "1985-04-13"})),
+    (("check_patient", {}),),
+    (("check_patient", {}), ("find_patient", IDENTITY), ("find_patient", {"name": "Daniel Okafor", "date_of_birth": "1979-09-30"})),
+])
+async def test_the_server_fills_in_no_patient_id_without_exactly_one_patient(backend, patient_tool, pairs):
+    call = await new_call()
+    await delegate(call, backend, 1, "Book.", task_calls("book_appointment", *pairs), say("What is your date of birth?"))
+    assert patient_tool == []
+    assert outputs_of(call, "check_patient")[0]["error_code"] == ID_NOT_VERIFIED

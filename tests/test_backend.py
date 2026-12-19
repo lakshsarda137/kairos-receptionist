@@ -331,6 +331,25 @@ async def test_no_openai_request_stores_the_response_at_openai(effort, include):
     assert [request.get("include") for request in fake.responses.requests] == [include, include]
 
 
+async def test_the_last_instruction_of_an_openai_request_comes_after_the_conversation_and_not_in_the_follow_up():
+    fake = FakeOpenAIClient([TWO_OPENAI_CALLS, [openai_message("Done.")]])
+    backend = OpenAIBackendClient(make_settings("openai"), client=fake)
+    first = await backend.respond(PROMPT, CONVERSATION, make_tools(), last_instruction="Call every tool now.")
+    await backend.send_tool_results(first, [ToolResult(call_id=item.call_id, output={"ok": True}) for item in first.tool_calls])
+    request, follow_up = fake.responses.requests
+    assert request["input"][-1] == {"role": "developer", "content": "Call every tool now."}
+    assert all(not isinstance(item, dict) or item.get("role") != "developer" for item in follow_up["input"])
+
+
+async def test_the_last_instruction_of_a_bedrock_request_is_the_end_of_the_system_prompt():
+    """The Converse API accepts only the roles user and assistant in the messages."""
+    fake = FakeBedrockClient([TWO_BEDROCK_CALLS])
+    backend = BedrockBackendClient(make_settings("bedrock"), client=fake)
+    result = await backend.respond(PROMPT, CONVERSATION, make_tools(), last_instruction="Call every tool now.")
+    assert fake.requests[0]["system"][0]["text"].endswith("Call every tool now.")
+    assert "Call every tool now." not in result.prompt
+
+
 async def test_openai_response_with_several_function_calls_returns_each_call():
     backend = OpenAIBackendClient(make_settings("openai"), client=FakeOpenAIClient([TWO_OPENAI_CALLS]))
 
