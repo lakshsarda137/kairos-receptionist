@@ -63,4 +63,4 @@ A scripted audio file was the caller in every row, except the first row. Two of 
 
 ## Session transcripts
 
-The folder `transcripts/` contains the transcripts of 11 coding agent sessions. `transcripts/README.md` describes each session.
+The folder `transcripts/` contains the transcripts of 12 coding agent sessions. `transcripts/README.md` describes each session.
